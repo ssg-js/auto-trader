@@ -1,0 +1,337 @@
+import { IndicatorCache } from './indicators';
+import type {
+  Candle,
+  CandlePattern,
+  ConditionNode,
+  EvalTrace,
+  ExitReason,
+  GroupNode,
+  Operand,
+  PatternNode,
+  Position,
+  RuleNode,
+  SequenceNode,
+  SequenceStates,
+  Strategy,
+} from './types';
+
+/**
+ * 규칙 평가 엔진.
+ * - 항상 "마감된 봉" 기준으로 평가한다 (미래 데이터 참조 방지).
+ * - 값이 NaN(지표 워밍업 등)이면 해당 조건은 false.
+ * - 비어있는 그룹은 false — 실수로 빈 진입 규칙이 매번 매수하는 사고를 막기 위함.
+ * - 그룹은 단락평가하지 않는다: 단계(순서) 블록은 매 봉 평가돼야 상태가 정확히 진행되기 때문.
+ */
+export interface EvalContext {
+  candles: Candle[];
+  cache: IndicatorCache;
+  index: number;
+  position?: Position | null;
+  /** 포지션 상태 operand 계산용 현재가 (기본: index 봉 종가) */
+  price?: number;
+  /** 단계 블록 진행 상태. 같은 객체를 다음 봉에도 넘겨야 이어서 진행된다 */
+  seq?: SequenceStates;
+  /** 단계가 진행될 때 호출 (백테스트 차트의 '지켜볼 자리' 표시용) */
+  onStage?: (e: StageEvent) => void;
+}
+
+export interface StageEvent {
+  nodeId: string;
+  stage: number; // 막 완료된 단계 번호 (1부터)
+  total: number;
+  time: number;
+  index: number;
+}
+
+export function createContext(candles: Candle[], index = candles.length - 1, position?: Position | null): EvalContext {
+  return { candles, cache: new IndicatorCache(candles), index, position, seq: {} };
+}
+
+export const dirOf = (side: 'long' | 'short' | undefined) => (side === 'short' ? -1 : 1);
+
+export function operandValue(op: Operand, ctx: EvalContext, indexShift = 0): number {
+  switch (op.kind) {
+    case 'value':
+      return op.value;
+    case 'price': {
+      const i = ctx.index - (op.offset ?? 0) - indexShift;
+      const c = ctx.candles[i];
+      return c ? c[op.field] : NaN;
+    }
+    case 'indicator': {
+      const i = ctx.index - (op.offset ?? 0) - indexShift;
+      if (i < 0) return NaN;
+      const v = ctx.cache.series(op.indicator)[i];
+      return v === undefined ? NaN : v;
+    }
+    case 'position': {
+      const pos = ctx.position;
+      if (!pos || indexShift !== 0) return NaN;
+      const price = ctx.price ?? ctx.candles[ctx.index]?.close ?? NaN;
+      const d = dirOf(pos.side);
+      if (op.field === 'pnlPct') return (d * (price - pos.entryPrice) / pos.entryPrice) * 100;
+      if (op.field === 'barsHeld') return pos.barsHeld;
+      if (op.field === 'drawdownFromPeakPct') return (d * (pos.peakPrice - price) / pos.peakPrice) * 100;
+      return NaN;
+    }
+  }
+}
+
+function evalCondition(node: ConditionNode, ctx: EvalContext, trace?: EvalTrace): boolean {
+  const l = operandValue(node.left, ctx);
+  const r = operandValue(node.right, ctx);
+  let result = false;
+  if (!Number.isNaN(l) && !Number.isNaN(r)) {
+    switch (node.comparator) {
+      case '>':
+        result = l > r;
+        break;
+      case '>=':
+        result = l >= r;
+        break;
+      case '<':
+        result = l < r;
+        break;
+      case '<=':
+        result = l <= r;
+        break;
+      case 'crossesAbove':
+      case 'crossesBelow': {
+        const pl = operandValue(node.left, ctx, 1);
+        const pr = operandValue(node.right, ctx, 1);
+        if (!Number.isNaN(pl) && !Number.isNaN(pr)) {
+          result = node.comparator === 'crossesAbove' ? pl <= pr && l > r : pl >= pr && l < r;
+        }
+        break;
+      }
+    }
+  }
+  if (trace) trace[node.id] = { result, left: l, right: r };
+  return result;
+}
+
+// ───────────────────────── 캔들 패턴 ─────────────────────────
+
+const isBull = (c: Candle) => c.close > c.open;
+const isBear = (c: Candle) => c.close < c.open;
+
+/** i 번째 봉에서 패턴이 성립하는지 */
+export function matchPattern(candles: Candle[], i: number, pattern: CandlePattern, count = 3): boolean {
+  const c = candles[i];
+  if (!c) return false;
+  const p = candles[i - 1];
+  switch (pattern) {
+    case 'bullish':
+      return isBull(c);
+    case 'bearish':
+      return isBear(c);
+    // 장악형: 뒤 캔들 몸통이 앞 캔들(반대 색) 몸통을 통째로 감쌈
+    case 'bullishEngulfing':
+      return !!p && isBear(p) && isBull(c) && c.open <= p.close && c.close >= p.open;
+    case 'bearishEngulfing':
+      return !!p && isBull(p) && isBear(c) && c.open >= p.close && c.close <= p.open;
+    case 'consecutiveBullish':
+    case 'consecutiveBearish': {
+      if (i - count + 1 < 0) return false;
+      const test = pattern === 'consecutiveBullish' ? isBull : isBear;
+      for (let j = i - count + 1; j <= i; j++) if (!test(candles[j])) return false;
+      return true;
+    }
+  }
+}
+
+function evalPattern(node: PatternNode, ctx: EvalContext, trace?: EvalTrace): boolean {
+  const result = matchPattern(ctx.candles, ctx.index - (node.offset ?? 0), node.pattern, node.count ?? 3);
+  if (trace) trace[node.id] = { result };
+  return result;
+}
+
+// ───────────────────────── 단계(순서) 블록 ─────────────────────────
+
+function evalSequence(node: SequenceNode, ctx: EvalContext, trace?: EvalTrace): boolean {
+  const steps = node.steps.filter((s) => !s.rule.disabled);
+  const total = steps.length;
+  const store = (ctx.seq ??= {});
+  const st = (store[node.id] ??= { stage: 0, waited: 0, lastTime: -1, lastResult: false });
+  const time = ctx.candles[ctx.index]?.openTime ?? ctx.index;
+
+  if (total === 0) {
+    if (trace) trace[node.id] = { result: false, stage: 0, total };
+    return false;
+  }
+  // 같은 봉을 다시 평가하면(트레이스 등) 상태를 진행시키지 않고 이전 결과 반환
+  if (st.lastTime === time) {
+    if (trace) trace[node.id] = { result: st.lastResult, stage: st.stage, total };
+    return st.lastResult;
+  }
+  if (st.lastTime > time) Object.assign(st, { stage: 0, waited: 0 }); // 시간 역행 = 새 데이터 → 초기화
+
+  const advance = () => {
+    st.stage++;
+    st.waited = 0;
+    ctx.onStage?.({ nodeId: node.id, stage: st.stage, total, time, index: ctx.index });
+  };
+
+  let result = false;
+  const next = steps[st.stage];
+  if (evalNode(next.rule, ctx, trace)) {
+    advance();
+    if (st.stage >= total) {
+      result = true;
+      st.stage = 0;
+    }
+  } else if (st.stage > 0) {
+    const restart = (node.restartOnFirst ?? true) && evalNode(steps[0].rule, ctx, trace);
+    if (restart) {
+      st.stage = 0;
+      advance();
+    } else {
+      st.waited++;
+      const limit = steps[st.stage]?.withinBars;
+      if (limit && st.waited >= limit) Object.assign(st, { stage: 0, waited: 0 });
+    }
+  }
+
+  st.lastTime = time;
+  st.lastResult = result;
+  if (trace) trace[node.id] = { result, stage: result ? total : st.stage, total };
+  return result;
+}
+
+// ───────────────────────── 그룹 / 공통 ─────────────────────────
+
+export function evalNode(node: RuleNode, ctx: EvalContext, trace?: EvalTrace): boolean {
+  switch (node.type) {
+    case 'condition':
+      return evalCondition(node, ctx, trace);
+    case 'pattern':
+      return evalPattern(node, ctx, trace);
+    case 'sequence':
+      return evalSequence(node, ctx, trace);
+    case 'group':
+      return evalGroup(node, ctx, trace);
+  }
+}
+
+function evalGroup(node: GroupNode, ctx: EvalContext, trace?: EvalTrace): boolean {
+  const active = node.children.filter((c) => !c.disabled);
+  let result: boolean;
+  if (active.length === 0) {
+    result = false;
+  } else {
+    const results = active.map((c) => evalNode(c, ctx, trace));
+    result = node.op === 'AND' ? results.every(Boolean) : results.some(Boolean);
+  }
+  if (node.negate && active.length > 0) result = !result;
+  if (trace) trace[node.id] = { result };
+  return result;
+}
+
+export function hasActiveRules(group: GroupNode): boolean {
+  return group.children.some((c) => !c.disabled);
+}
+
+// ───────────────────────── 전략 수준 판단 (백테스트/모의/실전 공용) ─────────────────────────
+
+export type Decision =
+  | { action: 'enter'; trace?: EvalTrace; stopPrice?: number }
+  | { action: 'exit'; reason: ExitReason; trace?: EvalTrace }
+  | { action: 'hold'; trace?: EvalTrace };
+
+/** 봉 마감 시점 판단: 포지션 없으면 진입 규칙, 있으면 청산 규칙 */
+export function decideOnClose(strategy: Strategy, ctx: EvalContext, withTrace = false): Decision {
+  const trace: EvalTrace | undefined = withTrace ? {} : undefined;
+  if (!ctx.position) {
+    const ok = evalNode(strategy.entry.rule, ctx, trace);
+    if (!ok) return { action: 'hold', trace };
+    const stopPrice = strategy.exit.stopLossAt ? operandValue(strategy.exit.stopLossAt, ctx) : undefined;
+    return { action: 'enter', trace, stopPrice: Number.isFinite(stopPrice) ? stopPrice : undefined };
+  }
+  if (hasActiveRules(strategy.exit.rule)) {
+    const ok = evalNode(strategy.exit.rule, ctx, trace);
+    if (ok) return { action: 'exit', reason: 'rule', trace };
+  }
+  return { action: 'hold', trace };
+}
+
+/**
+ * 체결가가 정해진 뒤 손절가/목표가 확정.
+ * 구조적 손절가가 진입가보다 불리한 쪽에 있지 않으면(이미 뚫림) null → 진입하지 않음.
+ */
+export function entryLevels(
+  strategy: Strategy,
+  side: 'long' | 'short',
+  fillPrice: number,
+  signalStop?: number,
+): { stopPrice?: number; takePrice?: number } | null {
+  const d = dirOf(side);
+  const { stopLossPct, takeProfitPct, takeProfitRR, stopLossAt } = strategy.exit;
+  let stopPrice: number | undefined;
+  if (stopLossAt) {
+    if (signalStop === undefined || !Number.isFinite(signalStop)) return null;
+    if (d * (fillPrice - signalStop) <= 0) return null;
+    stopPrice = signalStop;
+  } else if (stopLossPct && stopLossPct > 0) {
+    stopPrice = fillPrice * (1 - (d * stopLossPct) / 100);
+  }
+  let takePrice: number | undefined;
+  if (takeProfitRR && takeProfitRR > 0 && stopPrice !== undefined) {
+    takePrice = fillPrice + d * Math.abs(fillPrice - stopPrice) * takeProfitRR;
+  } else if (takeProfitPct && takeProfitPct > 0) {
+    takePrice = fillPrice * (1 + (d * takeProfitPct) / 100);
+  }
+  return { stopPrice, takePrice };
+}
+
+/** 봉 진행 중 '가장 유리했던 가격' 갱신 (트레일링 스탑용) */
+export function updatePeak(pos: Position, bar: { high: number; low: number }) {
+  pos.peakPrice = pos.side === 'short' ? Math.min(pos.peakPrice, bar.low) : Math.max(pos.peakPrice, bar.high);
+}
+
+/**
+ * 가격 기반 리스크 청산(손절/트레일링/익절). 봉 내부 고가/저가로 판정.
+ * 같은 봉에서 익절·손절이 동시에 가능하면 보수적으로 손절 우선. 갭이면 시가 체결.
+ */
+export function checkRiskExit(
+  strategy: Strategy,
+  pos: Position,
+  bar: { open: number; high: number; low: number },
+): { price: number; reason: ExitReason } | null {
+  const short = pos.side === 'short';
+  const { stopLossPct, takeProfitPct, trailingStopPct } = strategy.exit;
+
+  const stops: { level: number; reason: ExitReason }[] = [];
+  if (pos.stopPrice !== undefined) stops.push({ level: pos.stopPrice, reason: 'stopLoss' });
+  else if (stopLossPct && stopLossPct > 0)
+    stops.push({ level: pos.entryPrice * (short ? 1 + stopLossPct / 100 : 1 - stopLossPct / 100), reason: 'stopLoss' });
+  if (trailingStopPct && trailingStopPct > 0)
+    stops.push({ level: pos.peakPrice * (short ? 1 + trailingStopPct / 100 : 1 - trailingStopPct / 100), reason: 'trailingStop' });
+
+  // 진입가에 가장 가까운(먼저 걸리는) 스탑부터
+  stops.sort((a, b) => (short ? a.level - b.level : b.level - a.level));
+  for (const s of stops) {
+    if (!short && bar.low <= s.level) return { price: Math.min(bar.open, s.level), reason: s.reason };
+    if (short && bar.high >= s.level) return { price: Math.max(bar.open, s.level), reason: s.reason };
+  }
+
+  const tp =
+    pos.takePrice ??
+    (takeProfitPct && takeProfitPct > 0 ? pos.entryPrice * (short ? 1 - takeProfitPct / 100 : 1 + takeProfitPct / 100) : undefined);
+  if (tp !== undefined) {
+    if (!short && bar.high >= tp) return { price: Math.max(bar.open, tp), reason: 'takeProfit' };
+    if (short && bar.low <= tp) return { price: Math.min(bar.open, tp), reason: 'takeProfit' };
+  }
+  return null;
+}
+
+/** 포지션 평가금액 (롱: 수량×가격, 숏: 증거금 + 미실현손익) */
+export function positionValue(pos: Position, price: number): number {
+  return pos.qty * pos.entryPrice + dirOf(pos.side) * pos.qty * (price - pos.entryPrice);
+}
+
+/** 수수료 차감 손익 */
+export function realizedPnl(pos: Position, exitPrice: number, exitFee: number) {
+  const pnl = dirOf(pos.side) * pos.qty * (exitPrice - pos.entryPrice) - pos.entryFee - exitFee;
+  const cost = pos.qty * pos.entryPrice + pos.entryFee;
+  return { pnl, pnlPct: (pnl / cost) * 100 };
+}

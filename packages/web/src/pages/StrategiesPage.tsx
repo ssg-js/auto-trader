@@ -1,0 +1,100 @@
+import { describeRule, describeUniverse, uid, type Strategy } from '@auto-trader/core';
+import { Link, useNavigate } from 'react-router-dom';
+import { api } from '../api';
+import { useAsync, useMeta } from '../hooks';
+
+export function StrategiesPage() {
+  const meta = useMeta();
+  const nav = useNavigate();
+  const { data, error, loading, reload } = useAsync(api.strategies);
+
+  const fromTemplate = async (t: Strategy) => {
+    const { strategy } = await api.saveStrategy({ ...structuredClone(t), id: uid('s') }, true);
+    nav(`/strategies/${strategy.id}`);
+  };
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>전략</h1>
+          <p className="muted">블록을 조립해 매수·매도 조건을 만들고, 백테스트 → 모의투자 → 실전 순서로 검증하세요.</p>
+        </div>
+        <Link to="/strategies/new" className="btn primary">
+          + 새 전략
+        </Link>
+      </header>
+
+      {error && <div className="alert error">서버 연결 실패: {error}</div>}
+      {loading && <div className="muted">불러오는 중…</div>}
+
+      <div className="cards">
+        {data?.map((s) => (
+          <div className="card strategy-card" key={s.id}>
+            <div className="card-top">
+              <Link to={`/strategies/${s.id}`} className="card-title">
+                {s.name}
+              </Link>
+              <span className="pill">
+                {describeUniverse(s)} · {s.timeframe} · {s.side === 'short' ? '숏' : '롱'}
+              </span>
+            </div>
+            {s.description && <p className="muted small">{s.description}</p>}
+            <div className="rule-summary">
+              <div>
+                <b className={s.side === 'short' ? 'down' : 'up'}>진입</b> <code>{describeRule(s.entry.rule)}</code>
+              </div>
+              <div>
+                <b className="muted">청산</b> <code>{describeRule(s.exit.rule)}</code>
+                {s.exit.stopLossAt ? <span className="tag">구조적 손절</span> : null}
+                {s.exit.takeProfitRR ? <span className="tag">목표 {s.exit.takeProfitRR}R</span> : null}
+                {s.exit.takeProfitPct ? <span className="tag">익절 {s.exit.takeProfitPct}%</span> : null}
+                {s.exit.stopLossPct ? <span className="tag">손절 {s.exit.stopLossPct}%</span> : null}
+                {s.exit.trailingStopPct ? <span className="tag">트레일링 {s.exit.trailingStopPct}%</span> : null}
+              </div>
+            </div>
+            <div className="card-actions">
+              <Link className="btn sm" to={`/backtest?strategy=${s.id}`}>
+                백테스트
+              </Link>
+              <Link className="btn sm" to={`/bots?strategy=${s.id}`}>
+                모의투자
+              </Link>
+              <span className="spacer" />
+              <button
+                className="btn sm ghost danger"
+                onClick={async () => {
+                  if (confirm(`"${s.name}" 전략을 삭제할까요?`)) {
+                    await api.deleteStrategy(s.id);
+                    reload();
+                  }
+                }}
+              >
+                삭제
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {data && data.length === 0 && <div className="empty">아직 전략이 없습니다. 아래 템플릿으로 시작해 보세요.</div>}
+
+      {meta && (
+        <section className="section">
+          <h2>템플릿</h2>
+          <div className="cards">
+            {meta.templates.map((t) => (
+              <div className="card template" key={t.name}>
+                <div className="card-title">{t.name}</div>
+                <p className="muted small">{t.description}</p>
+                <button className="btn sm" onClick={() => fromTemplate(t)}>
+                  이 템플릿으로 만들기
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,205 @@
+import { useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { describeUniverse, isMultiSymbol, type BacktestResult, type Candle } from '@auto-trader/core';
+import { api } from '../api';
+import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts';
+import { MetricsGrid, SymbolTable, TradesTable } from '../components/Results';
+import { fmt, useAsync } from '../hooks';
+
+const DAY = 86_400_000;
+const PRESETS = [
+  ['7일', 7],
+  ['30일', 30],
+  ['90일', 90],
+  ['180일', 180],
+  ['1년', 365],
+] as const;
+
+export function BacktestPage() {
+  const [params, setParams] = useSearchParams();
+  const { data: strategies } = useAsync(api.strategies);
+  const strategyId = params.get('strategy') ?? strategies?.[0]?.id ?? '';
+  const strategy = strategies?.find((s) => s.id === strategyId);
+
+  const [to, setTo] = useState(() => fmt.date(Date.now()));
+  const [from, setFrom] = useState(() => fmt.date(Date.now() - 90 * DAY));
+  const [source, setSource] = useState<'binance' | 'synthetic'>('binance');
+  const [capital, setCapital] = useState(10_000);
+  const [feePct, setFeePct] = useState(0.1);
+  const [slip, setSlip] = useState(0.05);
+  const [running, setRunning] = useState(false);
+  const [err, setErr] = useState<string>();
+  const [res, setRes] = useState<{ runId: string; result: BacktestResult; failed: string[] }>();
+  const [chart, setChart] = useState<{ symbol: string; candles: Candle[] }>();
+
+  const showSymbol = async (symbol: string) => {
+    if (!res) return;
+    try {
+      setChart({ symbol, candles: await api.backtestCandles(res.runId, symbol) });
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  const forChart = useMemo(() => {
+    if (!res || !chart) return { markers: [], stages: [], levels: [] };
+    const mine = <T extends { symbol?: string }>(xs: T[]) => xs.filter((x) => !x.symbol || x.symbol === chart.symbol);
+    return { markers: mine(res.result.markers), stages: mine(res.result.stages), levels: mine(res.result.levels) };
+  }, [res, chart]);
+  const multi = res ? res.result.symbols.length > 1 || (strategy ? isMultiSymbol(strategy) : false) : false;
+
+  const overlays = useMemo(() => (strategy ? overlayIndicators(strategy) : []), [strategy]);
+
+  const run = async () => {
+    if (!strategyId) return;
+    setRunning(true);
+    setErr(undefined);
+    try {
+      const r = await api.backtest({
+        strategyId,
+        from: new Date(from).getTime(),
+        to: new Date(to).getTime() + DAY - 1,
+        source,
+        config: { initialCapital: capital, feeRate: feePct / 100, slippagePct: slip },
+      });
+      setRes({ runId: r.runId, result: r.result, failed: r.failed });
+      setChart({ symbol: r.chartSymbol, candles: r.candles });
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <h1>
+            백테스트 <span className="mode-pill paper">TEST</span>
+          </h1>
+          <p className="muted">과거 실제 시세에 전략을 돌려 봅니다. 신호는 봉 마감에 판단하고 다음 봉 시가에 체결 (미래 데이터 참조 없음).</p>
+        </div>
+      </header>
+
+      <section className="card">
+        <div className="form-grid bt-form">
+          <label className="span2">
+            전략
+            <select value={strategyId} onChange={(e) => setParams({ strategy: e.target.value })}>
+              {strategies?.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({describeUniverse(s)} · {s.timeframe})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            시작일
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label>
+            종료일
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          </label>
+          <div className="span2 presets">
+            {PRESETS.map(([l, d]) => (
+              <button
+                key={l}
+                className="chip"
+                onClick={() => {
+                  setTo(fmt.date(Date.now()));
+                  setFrom(fmt.date(Date.now() - d * DAY));
+                }}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          <label>
+            데이터
+            <select value={source} onChange={(e) => setSource(e.target.value as typeof source)}>
+              <option value="binance">Binance 실제 과거 시세</option>
+              <option value="synthetic">합성 데이터 (오프라인 데모)</option>
+            </select>
+          </label>
+          <label>
+            초기 자본 (USDT)
+            <input type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
+          </label>
+          <label>
+            수수료 %
+            <input type="number" step="0.01" value={feePct} onChange={(e) => setFeePct(Number(e.target.value))} />
+          </label>
+          <label>
+            슬리피지 %
+            <input type="number" step="0.01" value={slip} onChange={(e) => setSlip(Number(e.target.value))} />
+          </label>
+        </div>
+        <div className="row-end">
+          {strategies?.length === 0 && (
+            <span className="muted small">
+              먼저 <Link to="/strategies">전략</Link>을 만들어 주세요
+            </span>
+          )}
+          <button className="btn primary" disabled={!strategyId || running} onClick={run}>
+            {running ? '실행 중…' : '백테스트 실행'}
+          </button>
+        </div>
+      </section>
+
+      {err && <div className="alert error">{err}</div>}
+
+      {res && (
+        <>
+          <MetricsGrid m={res.result.metrics} />
+          {multi && (
+            <section className="card">
+              <h3>
+                종목별 결과{' '}
+                <span className="muted small">
+                  {res.result.symbols.length}개 종목 · 동시 보유 최대 {res.result.maxPositions}
+                  {res.result.missedBySlots > 0 && ` · 한도 때문에 놓친 신호 ${res.result.missedBySlots}회`}
+                  {res.failed.length > 0 && ` · 데이터 없음 ${res.failed.length}개`}
+                </span>
+              </h3>
+              <SymbolTable rows={res.result.perSymbol} selected={chart?.symbol} onSelect={showSymbol} />
+            </section>
+          )}
+          {chart && (
+            <section className="card">
+              <div className="chart-head">
+                <h3>{multi ? chart.symbol : '가격 · 매매 시점'}</h3>
+                <span className="muted small">{chart.candles.length.toLocaleString()} 봉</span>
+                {multi && <span className="muted small">— 위 표에서 종목을 누르면 차트가 바뀝니다</span>}
+              </div>
+              <PriceChart candles={chart.candles} markers={forChart.markers} overlays={overlays} stages={forChart.stages} levels={forChart.levels} />
+              {forChart.stages.length > 0 && (
+                <p className="muted small legend">
+                  <span className="dot yellow" /> 숫자 = 단계 블록이 그 단계까지 충족된 봉 (1 = 지켜볼 자리) · 파랑/보라 화살표 = 진입 · TP/SL = 익절/손절 · 점선 = 손절가·목표가
+                  {res.result.skipped > 0 && ` · 손절가가 이미 뚫려 건너뛴 신호 ${res.result.skipped}회`}
+                </p>
+              )}
+            </section>
+          )}
+          <section className="card">
+            <h3>자산 곡선</h3>
+            <EquityChart equity={res.result.equity} baseline={res.result.config.initialCapital} />
+          </section>
+          <section className="card">
+            <h3>거래 내역</h3>
+            <TradesTable trades={res.result.trades} showSymbol={multi} />
+          </section>
+          <div className="next-step card">
+            <div>
+              <b>다음 단계: 모의투자</b>
+              <div className="muted small">과거 데이터 과적합을 피하려면, 실시간 시세로 가상 자산을 굴려 한동안 지켜보세요.</div>
+            </div>
+            <Link className="btn primary" to={`/bots?strategy=${strategyId}`}>
+              모의투자 시작 →
+            </Link>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

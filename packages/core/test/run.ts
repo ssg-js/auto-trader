@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import {
+  createContext,
+  ema,
+  evalNode,
+  ind,
+  newCondition,
+  newGroup,
+  newPattern,
+  newSequence,
+  newStep,
+  newStrategy,
+  matchPattern,
+  rossCameronRsiTemplates,
+  runPortfolioBacktest,
+  price,
+  rsi,
+  runBacktest,
+  sma,
+  strategyTemplates,
+  syntheticCandles,
+  val,
+  validateStrategy,
+  type Candle,
+} from '../src/index';
+
+const tests: [string, () => void][] = [];
+const test = (name: string, fn: () => void) => tests.push([name, fn]);
+const close = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
+
+const mk = (closes: number[]): Candle[] =>
+  closes.map((c, i) => ({ openTime: i * 60_000, open: c, high: c, low: c, close: c, volume: 1, closeTime: i * 60_000 + 59_999 }));
+
+test('SMA', () => {
+  const r = sma([1, 2, 3, 4, 5], 3);
+  assert.ok(Number.isNaN(r[1]));
+  close(r[2], 2);
+  close(r[4], 4);
+});
+
+test('EMA 는 SMA 로 시드', () => {
+  const r = ema([2, 4, 6, 8], 3);
+  close(r[2], 4);
+  close(r[3], 8 * 0.5 + 4 * 0.5);
+});
+
+test('RSI 단조 상승 = 100, 범위 0~100', () => {
+  const up = rsi([1, 2, 3, 4, 5, 6, 7, 8], 3);
+  close(up[7], 100);
+  const rnd = rsi(syntheticCandles(300).map((c) => c.close), 14);
+  assert.ok(rnd.slice(20).every((v) => v >= 0 && v <= 100));
+});
+
+test('crossesAbove 는 교차한 봉에서만 true', () => {
+  const candles = mk([10, 9, 8, 11, 12]);
+  const cond = newCondition(price('close'), 'crossesAbove', val(10));
+  const at = (i: number) => evalNode(cond, { ...createContext(candles), index: i });
+  assert.deepEqual([1, 2, 3, 4].map(at), [false, false, true, false]);
+});
+
+test('빈 그룹은 false, NaN 비교는 false', () => {
+  const candles = mk([1, 2, 3]);
+  assert.equal(evalNode(newGroup('AND', []), createContext(candles)), false);
+  assert.equal(evalNode(newCondition(ind('SMA', { period: 50 }), '<', val(999)), createContext(candles)), false);
+});
+
+test('NOT 그룹', () => {
+  const g = newGroup('AND', [newCondition(price('close'), '>', val(100))]);
+  g.negate = true;
+  assert.equal(evalNode(g, createContext(mk([1, 2]))), true);
+});
+
+test('백테스트: 신호 다음 봉 시가에 체결 (미래 참조 없음)', () => {
+  const candles = mk([10, 10, 11, 12, 13, 9, 8]).map((c, i, a) => ({ ...c, open: i ? a[i - 1].close : c.close }));
+  const s = newStrategy({
+    entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(10.5))]), sizing: { type: 'percentOfEquity', value: 100 } },
+    exit: { rule: newGroup('OR', [newCondition(price('close'), '<', val(10))]) },
+  });
+  const r = runBacktest(s, candles, { feeRate: 0, slippagePct: 0, initialCapital: 1000 });
+  assert.equal(r.trades.length, 1);
+  assert.equal(r.trades[0].entryTime, candles[3].openTime); // 봉2 마감 신호 → 봉3 시가
+  assert.equal(r.trades[0].entryPrice, 11);
+  assert.equal(r.trades[0].exitPrice, 9); // 봉5 마감(9) 신호 → 봉6 시가(9)
+  close(r.metrics.finalEquity, 1000 * (9 / 11));
+});
+
+test('백테스트: 손절은 봉 내부 저가로 판정, 손절 우선', () => {
+  const candles: Candle[] = [
+    { openTime: 0, open: 100, high: 100, low: 100, close: 100, volume: 1, closeTime: 1 },
+    { openTime: 2, open: 100, high: 120, low: 90, close: 100, volume: 1, closeTime: 3 },
+  ];
+  const s = newStrategy({
+    entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(0))]), sizing: { type: 'percentOfEquity', value: 100 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 5, takeProfitPct: 10 },
+  });
+  const r = runBacktest(s, candles, { feeRate: 0, slippagePct: 0 });
+  assert.equal(r.trades[0].exitReason, 'stopLoss');
+  close(r.trades[0].exitPrice, 95);
+});
+
+test('템플릿 백테스트: 자산 = 초기자본 + 손익 합계, 검증 통과', () => {
+  const candles = syntheticCandles(3000, '1h');
+  for (const s of strategyTemplates()) {
+    assert.equal(validateStrategy(s).filter((i) => !i.message.startsWith('[경고]')).length, 0, s.name);
+    const r = runBacktest(s, candles);
+    const pnl = r.trades.reduce((a, t) => a + t.pnl, 0);
+    close(r.metrics.finalEquity, r.config.initialCapital + pnl, 1e-4);
+    console.log(
+      `   ${s.name}: 거래 ${r.metrics.tradeCount}회, 수익률 ${r.metrics.totalReturnPct.toFixed(2)}%, ` +
+        `MDD ${r.metrics.maxDrawdownPct.toFixed(2)}%, 승률 ${r.metrics.winRatePct.toFixed(1)}%, B&H ${r.metrics.buyAndHoldPct.toFixed(2)}%`,
+    );
+  }
+});
+
+const ohlc = (rows: [number, number, number, number][]): Candle[] =>
+  rows.map(([o, h, l, c], i) => ({ openTime: i * 3_600_000, open: o, high: h, low: l, close: c, volume: 1, closeTime: i * 3_600_000 + 3_599_999 }));
+
+test('캔들 패턴: 장악형 / 연속 음봉', () => {
+  const cs = ohlc([
+    [10, 10.5, 9, 9.5], // 음
+    [9.5, 9.6, 8.8, 9], // 음
+    [9, 9.1, 8, 8.2], // 음
+    [8.2, 9.5, 8.1, 9.3], // 양: 앞 음봉(9→8.2) 몸통을 덮음 → 상승 장악형
+    [9.3, 9.4, 8.9, 9.1], // 음 (작음) → 장악형 아님
+  ]);
+  assert.equal(matchPattern(cs, 2, 'consecutiveBearish', 3), true);
+  assert.equal(matchPattern(cs, 3, 'consecutiveBearish', 3), false);
+  assert.equal(matchPattern(cs, 3, 'bullishEngulfing'), true);
+  assert.equal(matchPattern(cs, 4, 'bearishEngulfing'), false);
+  assert.equal(matchPattern(cs, 4, 'bearish'), true);
+});
+
+test('단계 블록: 순서대로, 다음 캔들부터, 시간 초과 시 처음으로', () => {
+  // 1단계: 종가 < 5, 2단계: 종가 > 7 (3봉 이내)
+  const seq = newSequence([
+    newStep([newCondition(price('close'), '<', val(5))]),
+    newStep([newCondition(price('close'), '>', val(7))], 3),
+  ]);
+  const run = (closes: number[]) => {
+    const cs = mk(closes);
+    const ctx = createContext(cs);
+    return closes.map((_, i) => evalNode(seq, { ...ctx, index: i }));
+  };
+  // 같은 봉에서 1·2단계 동시 충족 불가 → 다음 봉에서 2단계
+  assert.deepEqual(run([6, 4, 8, 6]), [false, false, true, false]);
+  // 2단계가 3봉 안에 안 나오면 리셋 → 이후 8 이 나와도 false
+  assert.deepEqual(run([4, 6, 6, 6, 8]), [false, false, false, false, false]);
+  // 기다리는 중 1단계 다시 → 재시작 후 진행
+  assert.deepEqual(run([4, 6, 6, 4, 6, 8]), [false, false, false, false, false, true]);
+});
+
+test('같은 봉 재평가는 단계를 진행시키지 않음 (트레이스/라이브 안전)', () => {
+  const seq = newSequence([newStep([newCondition(price('close'), '<', val(5))]), newStep([newCondition(price('close'), '<', val(5))])]);
+  const cs = mk([4, 4]);
+  const ctx = createContext(cs);
+  evalNode(seq, { ...ctx, index: 0 });
+  evalNode(seq, { ...ctx, index: 0 });
+  assert.equal(evalNode(seq, { ...ctx, index: 1 }), true);
+});
+
+test('숏 + 구조적 손절 + 3R 익절', () => {
+  // 봉0 신호 → 봉1 시가 100 숏 진입, 손절 = 봉0 고가 102 → R=2, 목표 94
+  const cs = ohlc([
+    [101, 102, 99, 100],
+    [100, 101, 97, 98],
+    [98, 99, 93, 95], // 저가 93 ≤ 94 → 익절
+  ]);
+  const s = newStrategy({
+    side: 'short',
+    entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(0))]), sizing: { type: 'percentOfEquity', value: 100 } },
+    exit: { rule: newGroup('OR', []), stopLossAt: ind('HIGHEST', { period: 1 }), takeProfitRR: 3 },
+  });
+  const r = runBacktest(s, cs, { feeRate: 0, slippagePct: 0, initialCapital: 1000 });
+  assert.equal(r.trades.length, 1);
+  assert.equal(r.trades[0].exitReason, 'takeProfit');
+  close(r.trades[0].exitPrice, 94);
+  close(r.trades[0].pnlPct, 6);
+  close(r.metrics.finalEquity, 1060);
+});
+
+test('구조적 손절가가 이미 뚫렸으면 진입하지 않음', () => {
+  const cs = ohlc([
+    [100, 101, 99, 100],
+    [98, 99, 97, 98], // 시가 98 < 손절 99(봉0 저가) → 스킵
+  ]);
+  const s = newStrategy({
+    entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(99.5))]), sizing: { type: 'percentOfEquity', value: 100 } },
+    exit: { rule: newGroup('OR', []), stopLossAt: ind('LOWEST', { period: 1 }), takeProfitRR: 3 },
+  });
+  const r = runBacktest(s, cs, { feeRate: 0, slippagePct: 0 });
+  assert.equal(r.trades.length, 0);
+  assert.equal(r.skipped, 1);
+});
+
+test('로스 카메론 템플릿: 검증 통과, 합성 데이터 실행 + 손익 정합성', () => {
+  const candles = syntheticCandles(8000, '1h', 7);
+  for (const s of rossCameronRsiTemplates()) {
+    assert.equal(validateStrategy(s).filter((i) => !i.message.startsWith('[경고]')).length, 0, s.name);
+    const r = runBacktest(s, candles);
+    const pnl = r.trades.reduce((a, t) => a + t.pnl, 0);
+    close(r.metrics.finalEquity, r.config.initialCapital + pnl, 1e-4);
+    for (const t of r.trades) assert.ok(['stopLoss', 'takeProfit', 'endOfData'].includes(t.exitReason));
+    console.log(
+      `   ${s.name}: 1단계 ${r.stages.filter((x) => x.stage === 1).length}회, 2단계 ${r.stages.filter((x) => x.stage === 2).length}회, ` +
+        `진입 ${r.trades.length}회 (스킵 ${r.skipped}), 승률 ${r.metrics.winRatePct.toFixed(1)}%, 수익률 ${r.metrics.totalReturnPct.toFixed(2)}%`,
+    );
+  }
+});
+
+test('여러 종목: 동시 보유 한도, 우선순위, 자산 정합성', () => {
+  // 세 종목 모두 봉0 마감에 신호 → 봉1 시가 진입. 한도 2 → 목록 순서상 앞 2개만
+  const up = (base: number) => mk([base, base, base * 1.1, base * 1.2]).map((c, i, a) => ({ ...c, open: i ? a[i - 1].close : c.close }));
+  const s = newStrategy({
+    universe: { mode: 'list', symbols: ['AAAUSDT', 'BBBUSDT', 'CCCUSDT'] },
+    maxPositions: 2,
+    entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(0))]), sizing: { type: 'percentOfEquity', value: 50 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 50 },
+  });
+  const r = runPortfolioBacktest(s, { AAAUSDT: up(10), BBBUSDT: up(20), CCCUSDT: up(30) }, { feeRate: 0, slippagePct: 0, initialCapital: 1000 });
+  assert.deepEqual([...new Set(r.trades.map((t) => t.symbol))].sort(), ['AAAUSDT', 'BBBUSDT']);
+  assert.ok(r.missedBySlots > 0);
+  assert.equal(r.perSymbol.find((p) => p.symbol === 'CCCUSDT')!.trades, 0);
+  const pnl = r.trades.reduce((a, t) => a + t.pnl, 0);
+  close(r.metrics.finalEquity, 1000 + pnl, 1e-6);
+  // 각 500 투입, 10→12 / 20→24 = +20% → +100 씩
+  close(pnl, 200, 1e-6);
+});
+
+test('여러 종목: 시작 시각이 달라도 타임라인 병합', () => {
+  const a = syntheticCandles(500, '1h', 1);
+  const b = syntheticCandles(300, '1h', 2).map((c, i) => ({ ...c, openTime: a[200 + i].openTime, closeTime: a[200 + i].closeTime }));
+  const s = { ...strategyTemplates()[1], universe: { mode: 'list' as const, symbols: ['AUSDT', 'BUSDT'] }, maxPositions: 2 };
+  const r = runPortfolioBacktest(s, { AUSDT: a, BUSDT: b });
+  assert.equal(r.equity.length, 500);
+  close(r.metrics.finalEquity, r.config.initialCapital + r.trades.reduce((x, t) => x + t.pnl, 0), 1e-4);
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try {
+    fn();
+    console.log(`✓ ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`✗ ${name}\n  ${(e as Error).message}`);
+  }
+}
+console.log(`\n${tests.length - failed}/${tests.length} passed`);
+process.exit(failed ? 1 : 0);

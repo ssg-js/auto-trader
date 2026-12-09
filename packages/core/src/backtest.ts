@@ -1,0 +1,311 @@
+import { IndicatorCache } from './indicators';
+import {
+  checkRiskExit,
+  decideOnClose,
+  dirOf,
+  entryLevels,
+  positionValue,
+  realizedPnl,
+  updatePeak,
+  type EvalContext,
+  type StageEvent,
+} from './evaluator';
+import { computeMetrics, type Metrics } from './metrics';
+import { maxPositionsOf, type Candle, type EquityPoint, type ExitReason, type Position, type SequenceStates, type Sizing, type Strategy, type Trade } from './types';
+
+export interface BacktestConfig {
+  initialCapital: number; // USDT
+  feeRate: number; // 0.001 = 0.1% (바이낸스 현물 기본)
+  slippagePct: number; // 0.05 = 0.05%
+}
+
+export const DEFAULT_BACKTEST_CONFIG: BacktestConfig = {
+  initialCapital: 10_000,
+  feeRate: 0.001,
+  slippagePct: 0.05,
+};
+
+export interface TradeMarker {
+  symbol?: string;
+  time: number;
+  side: 'buy' | 'sell';
+  price: number;
+  kind?: 'entry' | 'exit';
+  reason?: ExitReason;
+}
+
+/** 단계 블록 진행 표시 (영상의 '노란 캔들 = 지켜볼 자리') */
+export interface StageMarker {
+  symbol?: string;
+  time: number;
+  stage: number;
+  total: number;
+}
+
+export interface LevelLine {
+  symbol?: string;
+  from: number;
+  to: number;
+  stop?: number;
+  take?: number;
+  entry: number;
+}
+
+export interface SymbolSummary {
+  symbol: string;
+  bars: number;
+  trades: number;
+  wins: number;
+  pnl: number;
+  /** 1단계(지켜볼 자리) 도달 횟수 */
+  watches: number;
+  /** 진입 신호가 났지만 동시 보유 한도로 못 들어간 횟수 */
+  missedBySlots: number;
+  buyAndHoldPct: number;
+}
+
+export interface BacktestResult {
+  strategyId: string;
+  config: BacktestConfig;
+  from: number;
+  to: number;
+  symbols: string[];
+  maxPositions: number;
+  trades: Trade[];
+  markers: TradeMarker[];
+  stages: StageMarker[];
+  /** 거래별 손절/목표가 (차트 점선) */
+  levels: LevelLine[];
+  skipped: number; // 구조적 손절가가 이미 뚫려 건너뛴 신호 수
+  missedBySlots: number; // 동시 보유 한도로 놓친 신호 수
+  perSymbol: SymbolSummary[];
+  equity: EquityPoint[];
+  metrics: Metrics;
+}
+
+/** 진입 금액 계산 (백테스트·모의·실전 공용). percentOfEquity 는 '총 자산' 기준, 가용 현금을 넘지 않음 */
+export function quoteToSpend(sizing: Sizing, freeQuote: number, equity: number): number {
+  const want = sizing.type === 'percentOfEquity' ? (equity * sizing.value) / 100 : sizing.value;
+  return Math.max(0, Math.min(want, freeQuote));
+}
+
+/** 단일 종목 백테스트 (포트폴리오 엔진에 종목 1개를 넣은 것) */
+export function runBacktest(strategy: Strategy, candles: Candle[], cfg: Partial<BacktestConfig> = {}): BacktestResult {
+  return runPortfolioBacktest(strategy, { [strategy.symbol]: candles }, cfg);
+}
+
+/**
+ * 여러 종목 동시 백테스트 — 자금 하나를 여러 종목이 나눠 쓴다.
+ *
+ * 매 시각(봉) 마다, 그 시각에 봉이 있는 모든 종목에 대해:
+ *  1) 시가: 직전 마감에서 예약된 진입/청산 체결
+ *  2) 봉 진행 중: 보유 종목 손절·트레일링·익절 (고가/저가)
+ *  3) 마감: 종목별로 규칙 평가 → 청산 예약 / 진입 후보 수집
+ *     진입 후보가 남은 자리(maxPositions - 보유 - 예약)보다 많으면 rank 순서(목록 순서 = 거래대금 순)로 자른다.
+ *
+ * 숏은 증거금 모델: 진입 시 진입금액을 묶어두고, 청산 시 증거금 ± 손익을 돌려받는다.
+ */
+export function runPortfolioBacktest(
+  strategy: Strategy,
+  data: Record<string, Candle[]>,
+  cfg: Partial<BacktestConfig> = {},
+): BacktestResult {
+  const config = { ...DEFAULT_BACKTEST_CONFIG, ...cfg };
+  const slip = config.slippagePct / 100;
+  const side = strategy.side ?? 'long';
+  const d = dirOf(side);
+  const maxPos = maxPositionsOf(strategy);
+  const symbols = Object.keys(data).filter((s) => data[s].length > 0); // 객체 키 순서 = 우선순위
+
+  const caches: Record<string, IndicatorCache> = {};
+  const seq: Record<string, SequenceStates> = {};
+  const idx: Record<string, number> = {};
+  const lastClose: Record<string, number> = {};
+  const summary: Record<string, SymbolSummary> = {};
+  for (const s of symbols) {
+    caches[s] = new IndicatorCache(data[s]);
+    seq[s] = {};
+    idx[s] = 0;
+    const c = data[s];
+    summary[s] = {
+      symbol: s,
+      bars: c.length,
+      trades: 0,
+      wins: 0,
+      pnl: 0,
+      watches: 0,
+      missedBySlots: 0,
+      buyAndHoldPct: c.length ? (c[c.length - 1].close / c[0].open - 1) * 100 : 0,
+    };
+  }
+
+  let cash = config.initialCapital;
+  const positions = new Map<string, Position>();
+  const pending = new Map<string, { action: 'enter'; stop?: number } | { action: 'exit' }>();
+  const trades: Trade[] = [];
+  const markers: TradeMarker[] = [];
+  const stages: StageMarker[] = [];
+  const levels: LevelLine[] = [];
+  const equity: EquityPoint[] = [];
+  let skipped = 0;
+  let missed = 0;
+
+  const equityNow = () => {
+    let v = cash;
+    for (const [s, p] of positions) v += positionValue(p, lastClose[s] ?? p.entryPrice);
+    return v;
+  };
+
+  const openPosition = (symbol: string, time: number, rawPrice: number, signalStop?: number) => {
+    const price = rawPrice * (1 + d * slip);
+    const lv = entryLevels(strategy, side, price, signalStop);
+    if (!lv) {
+      skipped++;
+      return;
+    }
+    const spend = quoteToSpend(strategy.entry.sizing, cash, equityNow());
+    if (spend <= 0) return;
+    const qty = spend / (price * (1 + config.feeRate));
+    const fee = qty * price * config.feeRate;
+    cash -= qty * price + fee; // 롱: 매수대금, 숏: 증거금
+    positions.set(symbol, { symbol, side, qty, entryPrice: price, entryTime: time, barsHeld: 0, peakPrice: price, entryFee: fee, ...lv });
+    markers.push({ symbol, time, side: side === 'long' ? 'buy' : 'sell', price, kind: 'entry' });
+  };
+
+  const closePosition = (symbol: string, time: number, rawPrice: number, reason: ExitReason) => {
+    const p = positions.get(symbol);
+    if (!p) return;
+    const price = rawPrice * (1 - d * slip);
+    const fee = p.qty * price * config.feeRate;
+    cash += positionValue(p, price) - fee;
+    const { pnl, pnlPct } = realizedPnl(p, price, fee);
+    trades.push({
+      symbol,
+      side,
+      entryTime: p.entryTime,
+      entryPrice: p.entryPrice,
+      exitTime: time,
+      exitPrice: price,
+      qty: p.qty,
+      fees: p.entryFee + fee,
+      pnl,
+      pnlPct,
+      barsHeld: p.barsHeld,
+      exitReason: reason,
+    });
+    const sm = summary[symbol];
+    sm.trades++;
+    sm.pnl += pnl;
+    if (pnl > 0) sm.wins++;
+    levels.push({ symbol, from: p.entryTime, to: time, stop: p.stopPrice, take: p.takePrice, entry: p.entryPrice });
+    markers.push({ symbol, time, side: side === 'long' ? 'sell' : 'buy', price, kind: 'exit', reason });
+    positions.delete(symbol);
+  };
+
+  // 모든 종목의 봉 시각을 합친 타임라인
+  const times = [...new Set(symbols.flatMap((s) => data[s].map((c) => c.openTime)))].sort((a, b) => a - b);
+  const rank = new Map(symbols.map((s, i) => [s, i]));
+
+  for (const t of times) {
+    const now: string[] = [];
+    for (const s of symbols) {
+      const c = data[s][idx[s]];
+      if (c && c.openTime === t) now.push(s);
+    }
+
+    // 1) 시가 체결 (청산 먼저 → 자리·현금 확보 후 진입)
+    for (const s of now) {
+      const pd = pending.get(s);
+      if (pd?.action === 'exit' && positions.has(s)) {
+        closePosition(s, t, data[s][idx[s]].open, 'rule');
+        pending.delete(s);
+      }
+    }
+    for (const s of now) {
+      const pd = pending.get(s);
+      if (pd?.action === 'enter' && !positions.has(s)) openPosition(s, t, data[s][idx[s]].open, pd.stop);
+      pending.delete(s);
+    }
+
+    // 2) 봉 내부 리스크 청산
+    for (const s of now) {
+      const p = positions.get(s);
+      if (!p) continue;
+      const c = data[s][idx[s]];
+      const hit = checkRiskExit(strategy, p, c);
+      if (hit) closePosition(s, t, hit.price, hit.reason);
+      else {
+        updatePeak(p, c);
+        p.barsHeld++;
+      }
+    }
+
+    // 3) 봉 마감 평가
+    const candidates: { symbol: string; stop?: number }[] = [];
+    for (const s of now) {
+      const i = idx[s];
+      const c = data[s][i];
+      lastClose[s] = c.close;
+      const onStage = (e: StageEvent) => {
+        stages.push({ symbol: s, time: e.time, stage: e.stage, total: e.total });
+        if (e.stage === 1) summary[s].watches++;
+      };
+      const ctx: EvalContext = { candles: data[s], cache: caches[s], index: i, position: positions.get(s) ?? null, price: c.close, seq: seq[s], onStage };
+      const dec = decideOnClose(strategy, ctx);
+      if (dec.action === 'exit') pending.set(s, { action: 'exit' });
+      else if (dec.action === 'enter') candidates.push({ symbol: s, stop: dec.stopPrice });
+    }
+    if (candidates.length) {
+      const reserved = [...pending.values()].filter((p) => p.action === 'enter').length;
+      const exiting = [...pending.values()].filter((p) => p.action === 'exit').length;
+      let free = maxPos - positions.size + exiting - reserved;
+      candidates.sort((a, b) => rank.get(a.symbol)! - rank.get(b.symbol)!);
+      for (const cnd of candidates) {
+        if (free > 0) {
+          pending.set(cnd.symbol, { action: 'enter', stop: cnd.stop });
+          free--;
+        } else {
+          missed++;
+          summary[cnd.symbol].missedBySlots++;
+        }
+      }
+    }
+
+    for (const s of now) idx[s]++;
+    // 자산은 이 시각에 마감한 봉의 closeTime 기준으로 기록
+    const closeTime = Math.max(...now.map((s) => data[s][idx[s] - 1].closeTime));
+    equity.push({ time: closeTime, equity: equityNow() });
+  }
+
+  // 기간 종료: 남은 포지션 정리
+  for (const s of [...positions.keys()]) {
+    const c = data[s][data[s].length - 1];
+    closePosition(s, c.closeTime, c.close, 'endOfData');
+  }
+  if (equity.length) equity[equity.length - 1] = { time: equity[equity.length - 1].time, equity: cash };
+
+  const first = symbols[0];
+  const metrics = computeMetrics(trades, equity, config.initialCapital, first ? data[first] : [], strategy.timeframe);
+  if (symbols.length > 1) {
+    // 여러 종목: 각 종목 단순보유 수익률의 평균 (= 균등 분산 보유)
+    metrics.buyAndHoldPct = symbols.reduce((a, s) => a + summary[s].buyAndHoldPct, 0) / symbols.length;
+  }
+
+  return {
+    strategyId: strategy.id,
+    config,
+    from: times[0] ?? 0,
+    to: equity[equity.length - 1]?.time ?? 0,
+    symbols,
+    maxPositions: maxPos,
+    trades,
+    markers,
+    stages,
+    levels,
+    skipped,
+    missedBySlots: missed,
+    perSymbol: symbols.map((s) => summary[s]),
+    equity,
+    metrics,
+  };
+}
