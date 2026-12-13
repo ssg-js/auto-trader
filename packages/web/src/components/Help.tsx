@@ -142,10 +142,22 @@ export function StrategyGuide({ strategy }: { strategy: Strategy }) {
       {guide && (
         <section>
           <h3>이 전략의 아이디어</h3>
+          <p className="muted small">처음 만들 때(템플릿)의 설명입니다. 블록을 고쳤다면 실제 동작은 아래 "진입 조건"·"청산"의 자동 설명이 기준입니다.</p>
           {guide.split(/\n\s*\n/).map((p, i) => (
             <p key={i} className={/^[①②③④⑤]/.test(p) ? 'guide-step' : ''}>
               {p}
             </p>
+          ))}
+        </section>
+      )}
+
+      {e.variables.length > 0 && (
+        <section>
+          <h3>변수</h3>
+          {e.variables.map((v) => (
+            <div key={v.name} className="help-li">
+              <b>「{v.name}」</b> = {v.text}
+            </div>
           ))}
         </section>
       )}
@@ -195,7 +207,7 @@ export function StrategyGuide({ strategy }: { strategy: Strategy }) {
 
       <section className="guide-more">
         <span className="muted small">용어가 낯설다면:</span>
-        {(['sequenceBlock', 'patternBlock', 'conditionBlock', 'stopLoss', 'takeProfit', 'backtest'] as HelpTopic[]).map((t) => (
+        {(['sequenceBlock', 'patternBlock', 'conditionBlock', 'variables', 'stopLoss', 'takeProfit', 'backtest'] as HelpTopic[]).map((t) => (
           <button key={t} className="chip" onClick={() => setTopic(t)}>
             {HELP[t].title}
           </button>

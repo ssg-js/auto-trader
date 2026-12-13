@@ -246,7 +246,8 @@ test('전략 설명: 블록 구조를 그대로 풀어씀', () => {
   const [long] = rossCameronRsiTemplates();
   const e = explainStrategy(long);
   assert.equal(e.entry.filter((l) => l.kind === 'step').length, 3);
-  assert.ok(e.exit.some((l) => l.text.includes('최근 2봉 중 가장 낮은 저가')));
+  assert.ok(e.exit.some((l) => l.text.includes('「두 번째 바닥 저가」') && l.hint?.includes('최근 2봉 중 가장 낮은 저가')));
+  assert.equal(e.variables[0].name, '두 번째 바닥 저가');
   assert.ok(e.example?.includes('목표가 106'));
   assert.ok(long.guide && long.guide.includes('두 번째 바닥'));
 });
@@ -283,6 +284,79 @@ test('블록 이동: 같은 목록 순서 변경, 다른 그룹으로, 금지 �
   const root2 = newGroup('AND', [wrap, newSequence()]);
   const other = root2.children[1] as typeof seq;
   assert.equal(moveItem(root2, wrap.id, `group:${other.steps[0].rule.id}`, 0), null);
+});
+
+test('계산식·변수·단계 캔들/구간 값으로 손절·목표가 정하기', () => {
+  const cs = ohlc([
+    [6, 6.5, 5.5, 6],
+    [6, 6, 3, 4], // 1단계: 종가 < 5  (이 캔들 저가 3 = 첫 바닥)
+    [4, 9, 4, 8], // 2단계: 종가 > 1단계 저가×2(=6) → 신호. 1단계~지금 최고가 = 9 (넥라인)
+    [8, 8.5, 7.5, 8.2], // 시가 8 에 진입
+    [8.2, 9.5, 8, 9.2], // 고가 9.5 ≥ 9 → 익절
+  ]);
+  const seq = newSequence([
+    newStep([newCondition(price('close'), '<', val(5))]),
+    newStep([
+      newCondition(price('close'), '>', {
+        kind: 'calc',
+        op: '*',
+        a: { kind: 'stepCandle', seqId: '', step: 0, field: 'low' },
+        b: val(2),
+      }),
+    ]),
+  ]);
+  // seqId 채우기
+  const cond = seq.steps[1].rule.children[0] as { right: { a: { seqId: string } } };
+  cond.right.a.seqId = seq.id;
+  const s = newStrategy({
+    variables: [{ id: 'v1', name: '첫 바닥 저가', value: { kind: 'stepCandle', seqId: seq.id, step: 0, field: 'low' } }],
+    entry: { rule: newGroup('AND', [seq]), sizing: { type: 'percentOfEquity', value: 100 } },
+    exit: {
+      rule: newGroup('OR', []),
+      stopLossAt: { kind: 'var', varId: 'v1' },
+      takeProfitAt: { kind: 'stepRange', seqId: seq.id, from: 0, field: 'high', agg: 'max' },
+    },
+  });
+  assert.deepEqual(validateStrategy(s).filter((i) => !i.message.startsWith('[경고]')), []);
+  const r = runBacktest(s, cs, { feeRate: 0, slippagePct: 0, initialCapital: 1000 });
+  assert.equal(r.trades.length, 1);
+  assert.equal(r.levels[0].stop, 3);
+  assert.equal(r.levels[0].take, 9);
+  assert.equal(r.trades[0].exitReason, 'takeProfit');
+  close(r.trades[0].exitPrice, 9);
+
+  // 목표가가 이미 지나친 값이면 진입하지 않음
+  const s2 = { ...s, exit: { ...s.exit, takeProfitAt: val(7.5) } };
+  const r2 = runBacktest(s2, cs, { feeRate: 0, slippagePct: 0 });
+  assert.equal(r2.trades.length, 0);
+  assert.equal(r2.skipped, 1);
+
+  // 설명 문구
+  const e = explainStrategy(s);
+  assert.ok(e.variables[0].text.includes('1단계가 나온 캔들의 저가'));
+  assert.ok(e.exit.some((l) => l.text.includes('「첫 바닥 저가」')));
+  assert.ok(e.exit.some((l) => l.text.includes('1단계 캔들부터 지금까지 가장 높은 고가')));
+});
+
+test('변수 검증: 순환 참조·지워진 변수·없는 단계·포지션 값', () => {
+  const base = newStrategy();
+  const msgs = (x: Partial<typeof base>) => validateStrategy({ ...base, ...x }).map((i) => i.message).join(' | ');
+  assert.match(
+    msgs({ variables: [{ id: 'a', name: 'A', value: { kind: 'var', varId: 'b' } }, { id: 'b', name: 'B', value: { kind: 'var', varId: 'a' } }] }),
+    /자기 자신/,
+  );
+  assert.match(msgs({ exit: { ...base.exit, stopLossAt: { kind: 'var', varId: 'zz' } } }), /지워진 변수/);
+  assert.match(msgs({ exit: { ...base.exit, stopLossAt: { kind: 'stepCandle', seqId: 'nope', step: 0, field: 'low' } } }), /단계 블록이 없습니다/);
+  assert.match(msgs({ exit: { ...base.exit, takeProfitAt: { kind: 'position', field: 'pnlPct' } } }), /포지션/);
+  assert.match(msgs({ variables: [{ id: 'a', name: 'X', value: val(1) }, { id: 'b', name: 'X', value: val(2) }] }), /겹칩니다/);
+});
+
+test('계산식은 상향 돌파(직전 봉 비교)에도 적용', () => {
+  // 종가가 (1봉 전 종가 × 1.1) 을 상향 돌파
+  const cs = mk([10, 10, 10, 12]);
+  const cond = newCondition(price('close'), 'crossesAbove', { kind: 'calc', op: '*', a: { kind: 'price', field: 'close', offset: 1 }, b: val(1.1) });
+  const at = (i: number) => evalNode(cond, { ...createContext(cs), index: i });
+  assert.deepEqual([1, 2, 3].map(at), [false, false, true]);
 });
 
 let failed = 0;

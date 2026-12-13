@@ -1,5 +1,7 @@
 import { defaultIndicatorRef, INDICATORS } from './indicators';
+import { sequencesOf, walkOperand } from './tree';
 import {
+  CALC_OPS,
   CANDLE_PATTERNS,
   COMPARATORS,
   TIMEFRAMES,
@@ -125,7 +127,7 @@ const GUIDE_LONG = `RSI가 30 아래로 내려가면 "많이 팔렸으니 곧 �
 
 ③ 두 번째 바닥 + 상승 장악형 → 진입 — 다시 눌린 바닥이 이번에는 볼린저 밴드 "안"에서 멈추고, 그 자리에서 상승 장악형이 나오면 그 양봉이 끝날 때 롱으로 들어갑니다. 두 번째 바닥이 첫 번째보다 높든 낮든 상관없습니다. 처음엔 밴드 밖까지 밀렸는데 이번엔 안에서 버텼다는 것, 즉 파는 힘이 약해졌다는 것이 핵심입니다.
 
-손절은 두 번째 바닥의 저가에 걸고, 목표는 손절 폭의 3배로 잡습니다. 세 번 중 한 번만 맞아도 손해가 나지 않는 구조입니다.
+손절은 두 번째 바닥의 저가에 걸고(변수 「두 번째 바닥 저가」), 목표는 손절 폭의 3배로 잡습니다. 네 번 중 한 번만 맞아도 손해가 나지 않는 구조입니다 (수수료 제외).
 
 이 템플릿에서 임의로 정한 값 (원래 설명에 없는 부분, 블록에서 바꿀 수 있음): ② 는 ① 이후 12봉 안에, ③ 은 ② 이후 24봉 안에 나와야 합니다. "두 번째 바닥이 밴드 안"은 장악형 양봉과 그 앞 음봉의 저가가 모두 하단 밴드 위에 있는 것으로 판정합니다.`;
 
@@ -152,6 +154,8 @@ const GUIDE_SHORT = `쌍바닥 전략을 위아래로 뒤집은 것입니다. RS
 export function rossCameronRsiTemplates(): Strategy[] {
   const bb = (out: 'upper' | 'lower', offset = 0): Operand => ({ ...ind('BB', { period: 20, stdDev: 2 }, out), ...(offset ? { offset } : {}) });
   const priceAt = (field: 'high' | 'low', offset = 0): Operand => ({ kind: 'price', field, ...(offset ? { offset } : {}) });
+  const lowVar = uid('v');
+  const highVar = uid('v');
 
   const long = newStrategy({
     name: 'RSI 쌍바닥 (로스 카메론) · 롱',
@@ -185,7 +189,9 @@ export function rossCameronRsiTemplates(): Strategy[] {
       ]),
       sizing: { type: 'percentOfEquity', value: 20 },
     },
-    exit: { rule: newGroup('OR', []), stopLossAt: ind('LOWEST', { period: 2 }), takeProfitRR: 3 },
+    // 손절가를 변수로: 두 번째 바닥(장악형 양봉과 그 앞 음봉) 중 더 낮은 저가
+    variables: [{ id: lowVar, name: '두 번째 바닥 저가', value: ind('LOWEST', { period: 2 }) }],
+    exit: { rule: newGroup('OR', []), stopLossAt: { kind: 'var', varId: lowVar }, takeProfitRR: 3 },
   });
 
   const short = newStrategy({
@@ -220,7 +226,8 @@ export function rossCameronRsiTemplates(): Strategy[] {
       ]),
       sizing: { type: 'percentOfEquity', value: 20 },
     },
-    exit: { rule: newGroup('OR', []), stopLossAt: ind('HIGHEST', { period: 2 }), takeProfitRR: 3 },
+    variables: [{ id: highVar, name: '두 번째 꼭대기 고가', value: ind('HIGHEST', { period: 2 }) }],
+    exit: { rule: newGroup('OR', []), stopLossAt: { kind: 'var', varId: highVar }, takeProfitRR: 3 },
   });
   return [long, short];
 }
@@ -259,12 +266,70 @@ export function validateStrategy(s: Strategy): ValidationIssue[] {
   const ex = s.exit;
   if (s.side !== 'long' && s.side !== 'short') issues.push({ path: 'side', message: '방향은 long 또는 short' });
   const hasStop = !!(ex.stopLossPct || ex.trailingStopPct || ex.stopLossAt);
-  const hasExit = ex.rule.children.some((c) => !c.disabled) || ex.takeProfitPct || ex.takeProfitRR || hasStop;
+  const hasExit = ex.rule.children.some((c) => !c.disabled) || ex.takeProfitPct || ex.takeProfitRR || ex.takeProfitAt || hasStop;
   if (!hasExit) issues.push({ path: 'exit', message: '청산 조건 또는 익절/손절 중 하나는 설정해야 합니다' });
   if (ex.takeProfitRR && !ex.stopLossAt && !ex.stopLossPct)
     issues.push({ path: 'exit.takeProfitRR', message: '손익비(R) 익절은 손절(구조적 또는 %)이 있어야 계산됩니다' });
-  if (ex.stopLossAt?.kind === 'position' || ex.stopLossAt?.kind === 'value' && !(ex.stopLossAt.value > 0))
-    issues.push({ path: 'exit.stopLossAt', message: '구조적 손절은 가격이나 지표로 지정하세요' });
+  for (const [key, label] of [
+    ['stopLossAt', '손절가'],
+    ['takeProfitAt', '목표가'],
+  ] as const) {
+    const op = ex[key];
+    if (!op) continue;
+    let usesPosition = false;
+    walkOperand(op, (o) => (usesPosition ||= o.kind === 'position'));
+    if (usesPosition) issues.push({ path: `exit.${key}`, message: `${label}에는 '포지션' 값을 쓸 수 없습니다 (진입 전에 계산하므로)` });
+    if (op.kind === 'value' && !(op.value > 0)) issues.push({ path: `exit.${key}`, message: `${label}은 0보다 커야 합니다` });
+  }
+
+  // ── 변수 ──
+  const vars = s.variables ?? [];
+  const varIds = new Set(vars.map((v) => v.id));
+  const names = vars.map((v) => v.name.trim());
+  vars.forEach((v, i) => {
+    if (!v.name.trim()) issues.push({ path: `variables[${i}]`, message: `${i + 1}번째 변수에 이름이 없습니다` });
+    else if (names.indexOf(v.name.trim()) !== i) issues.push({ path: `variables[${i}]`, message: `변수 이름 "${v.name}" 이(가) 겹칩니다` });
+  });
+  // 변수끼리 서로를 참조해 끝없이 도는지
+  const refs = (op: Operand) => {
+    const out: string[] = [];
+    walkOperand(op, (o) => o.kind === 'var' && out.push(o.varId));
+    return out;
+  };
+  const byId = new Map(vars.map((v) => [v.id, v]));
+  const visiting = new Set<string>();
+  const done = new Set<string>();
+  const cyclic = (id: string): boolean => {
+    if (done.has(id)) return false;
+    if (visiting.has(id)) return true;
+    visiting.add(id);
+    const v = byId.get(id);
+    const bad = !!v && refs(v.value).some(cyclic);
+    visiting.delete(id);
+    done.add(id);
+    return bad;
+  };
+  vars.forEach((v) => cyclic(v.id) && issues.push({ path: 'variables', message: `변수 "${v.name}" 이(가) 자기 자신을 (돌고 돌아) 참조합니다` }));
+
+  // ── 값 검사 (조건·손절·익절·변수 공통) ──
+  const seqs = new Map(sequencesOf(s).map((q) => [q.id, q.steps.length]));
+  const checkOperand = (op: Operand, path: string) =>
+    walkOperand(op, (o) => {
+      if (o.kind === 'indicator' && !INDICATORS[o.indicator.type]) issues.push({ path, message: `알 수 없는 지표 ${o.indicator.type}` });
+      if (o.kind === 'value' && !Number.isFinite(o.value)) issues.push({ path, message: '숫자가 아닙니다' });
+      if (o.kind === 'calc' && !CALC_OPS.includes(o.op)) issues.push({ path, message: '알 수 없는 계산 기호' });
+      if (o.kind === 'var' && !varIds.has(o.varId)) issues.push({ path, message: '지워진 변수를 쓰고 있습니다' });
+      if (o.kind === 'stepCandle' || o.kind === 'stepRange') {
+        const n = seqs.get(o.seqId);
+        const steps = o.kind === 'stepCandle' ? [o.step] : [o.from, ...(o.to === undefined ? [] : [o.to])];
+        if (n === undefined) issues.push({ path, message: '단계 캔들 값이 가리키는 단계 블록이 없습니다' });
+        else if (steps.some((x) => x < 0 || x >= n)) issues.push({ path, message: `단계 블록에 없는 단계를 가리킵니다 (단계 ${n}개)` });
+        if (o.kind === 'stepRange' && o.to !== undefined && o.to < o.from) issues.push({ path, message: '단계 구간의 시작이 끝보다 뒤입니다' });
+      }
+    });
+  vars.forEach((v, i) => checkOperand(v.value, `variables[${i}]`));
+  if (ex.stopLossAt) checkOperand(ex.stopLossAt, 'exit.stopLossAt');
+  if (ex.takeProfitAt) checkOperand(ex.takeProfitAt, 'exit.takeProfitAt');
   if (!hasStop)
     issues.push({ path: 'exit.stopLossPct', message: '[경고] 손절 설정이 없습니다. 실전 모드에서는 권장되지 않습니다' });
 
@@ -280,12 +345,7 @@ export function validateStrategy(s: Strategy): ValidationIssue[] {
       });
     } else {
       if (!COMPARATORS.includes(n.comparator)) issues.push({ path, message: '알 수 없는 비교 연산' });
-      for (const side of ['left', 'right'] as const) {
-        const op = n[side];
-        if (op.kind === 'indicator' && !INDICATORS[op.indicator.type])
-          issues.push({ path: `${path}.${side}`, message: `알 수 없는 지표 ${op.indicator.type}` });
-        if (op.kind === 'value' && !Number.isFinite(op.value)) issues.push({ path: `${path}.${side}`, message: '숫자가 아닙니다' });
-      }
+      for (const side of ['left', 'right'] as const) checkOperand(n[side], `${path}.${side}`);
     }
   };
   walk(s.entry.rule, 'entry.rule');

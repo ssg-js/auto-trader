@@ -25,6 +25,10 @@ import {
 import { fmt } from '../hooks';
 import { Help } from './Help';
 import { DndProvider, DragHandle, useDnd, useRuleDnd } from './dnd';
+import { NumInput } from './NumInput';
+import { Offset, OperandEditor, useOperandScope } from './OperandEditor';
+
+export { OperandEditor } from './OperandEditor';
 
 /**
  * 플로우차트형 블록 빌더.
@@ -44,6 +48,8 @@ interface Props {
 
 export function RuleBuilder(props: Props) {
   const { rootRef, preview, ctx, ghost } = useRuleDnd(props.node, props.onChange);
+  const scope = useOperandScope();
+  VAR_NAMES = Object.fromEntries(scope.variables.map((v) => [v.id, v.name]));
   return (
     <DndProvider value={ctx}>
       <div className={`rule-root ${ctx?.dragId ? 'dragging-active' : ''}`} ref={rootRef}>
@@ -55,8 +61,9 @@ export function RuleBuilder(props: Props) {
   );
 }
 
+let VAR_NAMES: Record<string, string> = {};
 const dragLabel = (n: RuleNode) => {
-  const t = describeRule(n);
+  const t = describeRule(n, VAR_NAMES);
   return t.length > 70 ? `${t.slice(0, 68)}…` : t;
 };
 
@@ -234,7 +241,7 @@ function PatternBlock({
         </select>
         {consecutive && (
           <label className="param">
-            <input type="number" min={1} max={20} value={node.count ?? 3} disabled={ro} onChange={(e) => set({ count: Math.max(1, Number(e.target.value)) })} />
+            <NumInput integer min={1} max={20} value={node.count ?? 3} disabled={ro} onChange={(v) => set({ count: v ?? 3 })} />
             <span>개</span>
           </label>
         )}
@@ -331,13 +338,14 @@ function SequenceBlock({
                 {i > 0 && (
                   <label className="param" title="이전 단계가 나온 뒤 이 봉 수 안에 나와야 함. 넘기면 처음부터">
                     <span>이전 단계 후</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={st.withinBars ?? ''}
+                    <NumInput
+                      integer
+                      allowEmpty
+                      min={1}
+                      value={st.withinBars}
                       placeholder="∞"
                       disabled={ro}
-                      onChange={(e) => setStep(i, { withinBars: e.target.value === '' ? undefined : Math.max(1, Number(e.target.value)) })}
+                      onChange={(v) => setStep(i, { withinBars: v })}
                     />
                     <span>봉 이내</span>
                   </label>
@@ -456,147 +464,5 @@ function ConditionBlock({
         )}
       </div>
     </div>
-  );
-}
-
-const KIND_LABEL = { indicator: '지표', price: '가격', value: '값', position: '포지션' } as const;
-const PRICE_FIELDS = [
-  ['close', '종가'],
-  ['open', '시가'],
-  ['high', '고가'],
-  ['low', '저가'],
-  ['volume', '거래량'],
-] as const;
-const POS_FIELDS = [
-  ['pnlPct', '수익률 %'],
-  ['barsHeld', '보유 봉 수'],
-  ['drawdownFromPeakPct', '고점대비 하락 %'],
-] as const;
-
-function defaultOperand(kind: Operand['kind']): Operand {
-  switch (kind) {
-    case 'indicator':
-      return { kind, indicator: defaultIndicatorRef('EMA') };
-    case 'price':
-      return { kind, field: 'close' };
-    case 'value':
-      return { kind, value: 0 };
-    case 'position':
-      return { kind, field: 'pnlPct' };
-  }
-}
-
-export function OperandEditor({
-  value,
-  onChange,
-  allowPosition,
-  only,
-}: {
-  value: Operand;
-  onChange?: (o: Operand) => void;
-  allowPosition?: boolean;
-  only?: Operand['kind'][];
-}) {
-  const ro = !onChange;
-  const kinds = (Object.keys(KIND_LABEL) as Operand['kind'][]).filter(
-    (k) => (k !== 'position' || allowPosition || value.kind === 'position') && (!only || only.includes(k)),
-  );
-  return (
-    <div className={`operand k-${value.kind}`}>
-      <select className="kind" value={value.kind} disabled={ro} onChange={(e) => onChange?.(defaultOperand(e.target.value as Operand['kind']))}>
-        {kinds.map((k) => (
-          <option key={k} value={k}>
-            {KIND_LABEL[k]}
-          </option>
-        ))}
-      </select>
-
-      {value.kind === 'value' && (
-        <input className="num" type="number" step="any" value={value.value} disabled={ro} onChange={(e) => onChange?.({ ...value, value: Number(e.target.value) })} />
-      )}
-
-      {value.kind === 'price' && (
-        <>
-          <select value={value.field} disabled={ro} onChange={(e) => onChange?.({ ...value, field: e.target.value as typeof value.field })}>
-            {PRICE_FIELDS.map(([k, l]) => (
-              <option key={k} value={k}>
-                {l}
-              </option>
-            ))}
-          </select>
-          <Offset value={value.offset} disabled={ro} onChange={(offset) => onChange?.({ ...value, offset })} />
-        </>
-      )}
-
-      {value.kind === 'position' && (
-        <select value={value.field} disabled={ro} onChange={(e) => onChange?.({ ...value, field: e.target.value as typeof value.field })}>
-          {POS_FIELDS.map(([k, l]) => (
-            <option key={k} value={k}>
-              {l}
-            </option>
-          ))}
-        </select>
-      )}
-
-      {value.kind === 'indicator' &&
-        (() => {
-          const ref = value.indicator;
-          const def = INDICATORS[ref.type];
-          const setRef = (patch: Partial<typeof ref>) => onChange?.({ ...value, indicator: { ...ref, ...patch } });
-          return (
-            <>
-              <select value={ref.type} disabled={ro} onChange={(e) => onChange?.({ ...value, indicator: defaultIndicatorRef(e.target.value as IndicatorType) })}>
-                {Object.values(INDICATORS).map((d) => (
-                  <option key={d.type} value={d.type}>
-                    {d.label}
-                  </option>
-                ))}
-              </select>
-              {def.params.map((p) => (
-                <label key={p.key} className="param" title={p.label}>
-                  <span>{p.label}</span>
-                  <input
-                    type="number"
-                    min={p.min}
-                    max={p.max}
-                    step={p.step ?? 1}
-                    value={ref.params[p.key] ?? p.default}
-                    disabled={ro}
-                    onChange={(e) => setRef({ params: { ...ref.params, [p.key]: Number(e.target.value) } })}
-                  />
-                </label>
-              ))}
-              {def.outputs.length > 1 && (
-                <select value={ref.output ?? def.outputs[0]} disabled={ro} onChange={(e) => setRef({ output: e.target.value })}>
-                  {def.outputs.map((o) => (
-                    <option key={o} value={o}>
-                      {o}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {def.usesSource && (
-                <select value={ref.source ?? 'close'} disabled={ro} onChange={(e) => setRef({ source: e.target.value as typeof ref.source })} title="입력 가격">
-                  {PRICE_FIELDS.filter(([k]) => k !== 'volume').map(([k, l]) => (
-                    <option key={k} value={k}>
-                      @{l}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <Offset value={value.offset} disabled={ro} onChange={(offset) => onChange?.({ ...value, offset })} />
-            </>
-          );
-        })()}
-    </div>
-  );
-}
-
-function Offset({ value, onChange, disabled }: { value?: number; onChange: (v: number | undefined) => void; disabled?: boolean }) {
-  return (
-    <label className="param" title="n 봉 전 값 (0 = 현재 봉)">
-      <span>봉 전</span>
-      <input type="number" min={0} value={value ?? 0} disabled={disabled} onChange={(e) => onChange(Number(e.target.value) || undefined)} />
-    </label>
   );
 }

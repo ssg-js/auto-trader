@@ -6,6 +6,7 @@ import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts
 import { TradesTable } from '../components/Results';
 import { RuleBuilder } from '../components/RuleBuilder';
 import { Help, StrategyHelp } from '../components/Help';
+import { OperandScopeProvider } from '../components/OperandEditor';
 import { fmt, useAsync, useServerEvents } from '../hooks';
 
 export function BotDetailPage() {
@@ -278,7 +279,9 @@ export function BotDetailPage() {
             {sym} {pos ? '청산 조건' : '진입 조건'} 현재 상태 <span className="muted small">(마지막 봉 마감 기준)</span>
           </h3>
           {trace ? (
-            <RuleBuilder node={pos ? bot.strategy.exit.rule : bot.strategy.entry.rule} trace={trace} allowPosition={!!pos} />
+            <OperandScopeProvider strategy={bot.strategy}>
+              <RuleBuilder node={pos ? bot.strategy.exit.rule : bot.strategy.entry.rule} trace={trace} allowPosition={!!pos} />
+            </OperandScopeProvider>
           ) : (
             <div className="empty">{multi ? '단계 진행 중이거나 보유 중인 종목만 상세 상태를 보관합니다' : '첫 봉 마감을 기다리는 중'}</div>
           )}

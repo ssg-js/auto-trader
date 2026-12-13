@@ -76,7 +76,7 @@ export interface BacktestResult {
   stages: StageMarker[];
   /** 거래별 손절/목표가 (차트 점선) */
   levels: LevelLine[];
-  skipped: number; // 구조적 손절가가 이미 뚫려 건너뛴 신호 수
+  skipped: number; // 손절가·목표가를 계산할 수 없거나 이미 지나쳐 건너뛴 신호 수
   missedBySlots: number; // 동시 보유 한도로 놓친 신호 수
   perSymbol: SymbolSummary[];
   equity: EquityPoint[];
@@ -141,7 +141,7 @@ export function runPortfolioBacktest(
 
   let cash = config.initialCapital;
   const positions = new Map<string, Position>();
-  const pending = new Map<string, { action: 'enter'; stop?: number } | { action: 'exit' }>();
+  const pending = new Map<string, { action: 'enter'; stop?: number; take?: number } | { action: 'exit' }>();
   const trades: Trade[] = [];
   const markers: TradeMarker[] = [];
   const stages: StageMarker[] = [];
@@ -156,9 +156,9 @@ export function runPortfolioBacktest(
     return v;
   };
 
-  const openPosition = (symbol: string, time: number, rawPrice: number, signalStop?: number) => {
+  const openPosition = (symbol: string, time: number, rawPrice: number, signalStop?: number, signalTake?: number) => {
     const price = rawPrice * (1 + d * slip);
-    const lv = entryLevels(strategy, side, price, signalStop);
+    const lv = entryLevels(strategy, side, price, signalStop, signalTake);
     if (!lv) {
       skipped++;
       return;
@@ -223,7 +223,7 @@ export function runPortfolioBacktest(
     }
     for (const s of now) {
       const pd = pending.get(s);
-      if (pd?.action === 'enter' && !positions.has(s)) openPosition(s, t, data[s][idx[s]].open, pd.stop);
+      if (pd?.action === 'enter' && !positions.has(s)) openPosition(s, t, data[s][idx[s]].open, pd.stop, pd.take);
       pending.delete(s);
     }
 
@@ -241,7 +241,7 @@ export function runPortfolioBacktest(
     }
 
     // 3) 봉 마감 평가
-    const candidates: { symbol: string; stop?: number }[] = [];
+    const candidates: { symbol: string; stop?: number; take?: number }[] = [];
     for (const s of now) {
       const i = idx[s];
       const c = data[s][i];
@@ -253,7 +253,7 @@ export function runPortfolioBacktest(
       const ctx: EvalContext = { candles: data[s], cache: caches[s], index: i, position: positions.get(s) ?? null, price: c.close, seq: seq[s], onStage };
       const dec = decideOnClose(strategy, ctx);
       if (dec.action === 'exit') pending.set(s, { action: 'exit' });
-      else if (dec.action === 'enter') candidates.push({ symbol: s, stop: dec.stopPrice });
+      else if (dec.action === 'enter') candidates.push({ symbol: s, stop: dec.stopPrice, take: dec.takePrice });
     }
     if (candidates.length) {
       const reserved = [...pending.values()].filter((p) => p.action === 'enter').length;
@@ -262,7 +262,7 @@ export function runPortfolioBacktest(
       candidates.sort((a, b) => rank.get(a.symbol)! - rank.get(b.symbol)!);
       for (const cnd of candidates) {
         if (free > 0) {
-          pending.set(cnd.symbol, { action: 'enter', stop: cnd.stop });
+          pending.set(cnd.symbol, { action: 'enter', stop: cnd.stop, take: cnd.take });
           free--;
         } else {
           missed++;

@@ -15,10 +15,13 @@ import {
   computeIndicator,
   describeIndicator,
   INDICATORS,
+  walkOperand,
+  walkRuleOperands,
   type BacktestResult,
   type Candle,
   type EquityPoint,
   type IndicatorRef,
+  type Operand,
   type RuleNode,
   type StageMarker,
   type Strategy,
@@ -44,16 +47,15 @@ function baseChart(el: HTMLElement, height: number): IChartApi {
 /** 전략에 쓰인 지표 중 가격 축에 겹쳐 그릴 수 있는 것(EMA/SMA/BB)만 추출 */
 export function overlayIndicators(s: Strategy): IndicatorRef[] {
   const found = new Map<string, IndicatorRef>();
-  const walk = (n: RuleNode) => {
-    if (n.type === 'group') return n.children.forEach(walk);
-    if (n.type === 'sequence') return n.steps.forEach((st) => walk(st.rule));
-    if (n.type === 'pattern') return;
-    for (const op of [n.left, n.right])
-      if (op.kind === 'indicator' && INDICATORS[op.indicator.type].overlay && !['HIGHEST', 'LOWEST'].includes(op.indicator.type))
-        found.set(describeIndicator(op.indicator), op.indicator);
-  };
+  const visit = (op: Operand) =>
+    walkOperand(op, (o) => {
+      if (o.kind === 'indicator' && INDICATORS[o.indicator.type].overlay && !['HIGHEST', 'LOWEST'].includes(o.indicator.type))
+        found.set(describeIndicator(o.indicator), o.indicator);
+    });
+  const walk = (n: RuleNode) => walkRuleOperands(n, visit);
   walk(s.entry.rule);
   walk(s.exit.rule);
+  (s.variables ?? []).forEach((v) => visit(v.value));
   return [...found.values()];
 }
 

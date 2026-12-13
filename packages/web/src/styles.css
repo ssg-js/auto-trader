@@ -1416,3 +1416,158 @@ body.dnd-active * {
 .add-group.not {
   color: var(--warn);
 }
+
+/* ───── 전략 편집: 단계 카드 / 변수 / 청산 행 ───── */
+.flow-step.target {
+  border-left: 3px solid var(--paper);
+}
+.flow-step.vars {
+  border-left: 3px solid var(--warn);
+}
+.form-grid.basics {
+  margin-top: 14px;
+}
+.var-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.var-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+.var-name {
+  font-weight: 700;
+  color: var(--warn);
+  width: 150px;
+}
+.var-row .eq {
+  color: var(--muted);
+  font-weight: 700;
+}
+.var-text {
+  width: 100%;
+  padding-left: 2px;
+}
+.var-foot {
+  margin: 8px 0 0;
+  align-items: center;
+}
+.exit-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.exit-row {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+.exit-name {
+  font-weight: 700;
+  padding-top: 6px;
+}
+.exit-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.exit-text {
+  width: 100%;
+}
+label.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+label.inline input {
+  width: 80px;
+}
+.sub-head {
+  margin: 4px 0 10px;
+  font-size: 13.5px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .exit-row {
+    grid-template-columns: 1fr;
+  }
+  .var-name {
+    width: 100%;
+  }
+}
+/* 계산식: 괄호로 감싸 중첩이 보이게 */
+.operand .calc {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 8px;
+  border: 1px dashed rgba(245, 185, 66, 0.45);
+}
+.operand .calc.depth-1 {
+  border-color: rgba(192, 132, 252, 0.45);
+}
+.operand .paren {
+  color: var(--warn);
+  font-weight: 700;
+}
+.operand .calc-op {
+  font-weight: 700;
+  color: var(--warn);
+}
+.operand.k-calc,
+.operand.k-var,
+.operand.k-stepCandle,
+.operand.k-stepRange {
+  border-color: rgba(245, 185, 66, 0.4);
+}
+.operand select {
+  max-width: 220px;
+}
+.operand.k-stepRange select,
+.operand.k-stepCandle select {
+  max-width: 170px;
+}
+@media (max-width: 760px) {
+  .operand select {
+    max-width: 100%;
+  }
+}
+@media (max-width: 760px) {
+  .var-row {
+    position: relative;
+  }
+  .var-row .var-name {
+    width: calc(100% - 36px);
+  }
+  .var-row .eq,
+  .var-row > .spacer {
+    display: none;
+  }
+  .var-row > .icon.danger {
+    position: absolute;
+    top: 12px;
+    right: 8px;
+  }
+}

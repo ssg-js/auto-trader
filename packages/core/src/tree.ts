@@ -1,4 +1,4 @@
-import type { GroupNode, RuleNode, SequenceNode, SequenceStep } from './types';
+import type { GroupNode, Operand, RuleNode, SequenceNode, SequenceStep } from './types';
 
 /**
  * 규칙 트리 편집 유틸 (블록 드래그 앤 드롭용).
@@ -158,4 +158,46 @@ export function moveItem(root: GroupNode, id: string, to: ListKey, toIndex: numb
 export function isSameLocation(root: GroupNode, id: string, to: ListKey, toIndex: number): boolean {
   const from = findLocation(root, id);
   return !!from && from.list === to && from.index === toIndex;
+}
+
+/** 전략 안의 단계 블록 목록 (단계 캔들 값을 고를 때 사용) */
+export interface SequenceInfo {
+  id: string;
+  where: 'entry' | 'exit';
+  steps: { id: string; label?: string }[];
+}
+
+export function sequencesOf(s: { entry: { rule: GroupNode }; exit: { rule: GroupNode } }): SequenceInfo[] {
+  const out: SequenceInfo[] = [];
+  const walk = (g: GroupNode, where: 'entry' | 'exit') => {
+    for (const c of g.children) {
+      if (c.type === 'group') walk(c, where);
+      if (c.type === 'sequence') {
+        out.push({ id: c.id, where, steps: c.steps.map((st) => ({ id: st.id, label: st.label })) });
+        c.steps.forEach((st) => walk(st.rule, where));
+      }
+    }
+  };
+  walk(s.entry.rule, 'entry');
+  walk(s.exit.rule, 'exit');
+  return out;
+}
+
+/** 값(Operand) 안의 모든 값을 차례로 방문 (계산식 안쪽까지) */
+export function walkOperand(op: Operand, fn: (o: Operand) => void) {
+  fn(op);
+  if (op.kind === 'calc') {
+    walkOperand(op.a, fn);
+    walkOperand(op.b, fn);
+  }
+}
+
+/** 규칙 트리의 모든 조건 값 방문 */
+export function walkRuleOperands(n: RuleNode, fn: (o: Operand) => void) {
+  if (n.type === 'group') n.children.forEach((c) => walkRuleOperands(c, fn));
+  else if (n.type === 'sequence') n.steps.forEach((st) => walkRuleOperands(st.rule, fn));
+  else if (n.type === 'condition') {
+    walkOperand(n.left, fn);
+    walkOperand(n.right, fn);
+  }
 }

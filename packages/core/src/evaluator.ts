@@ -33,6 +33,8 @@ export interface EvalContext {
   seq?: SequenceStates;
   /** 단계가 진행될 때 호출 (백테스트 차트의 '지켜볼 자리' 표시용) */
   onStage?: (e: StageEvent) => void;
+  /** 전략 변수 (id → 식). decideOnClose 가 전략에서 채워 넣는다 */
+  vars?: Record<string, Operand>;
 }
 
 export interface StageEvent {
@@ -49,8 +51,77 @@ export function createContext(candles: Candle[], index = candles.length - 1, pos
 
 export const dirOf = (side: 'long' | 'short' | undefined) => (side === 'short' ? -1 : 1);
 
-export function operandValue(op: Operand, ctx: EvalContext, indexShift = 0): number {
+export const varMap = (s: Pick<Strategy, 'variables'>): Record<string, Operand> =>
+  Object.fromEntries((s.variables ?? []).map((v) => [v.id, v.value]));
+
+/** 단계 캔들이 지금 유효한지 (진행 중인 단계까지, 또는 방금 이 봉에서 완료된 경우) */
+function stepMark(ctx: EvalContext, seqId: string, step: number): number | undefined {
+  const st = ctx.seq?.[seqId];
+  if (!st?.marks || st.marks[step] === undefined) return undefined;
+  const now = ctx.candles[ctx.index]?.openTime;
+  const valid = step < st.stage || (st.lastResult && st.lastTime === now);
+  return valid ? st.marks[step] : undefined;
+}
+
+/** openTime 으로 캔들 위치 찾기 (뒤에서부터 — 최근 캔들일수록 빠름) */
+function indexOfTime(candles: Candle[], time: number, upTo: number): number {
+  for (let i = Math.min(upTo, candles.length - 1); i >= 0; i--) {
+    const t = candles[i].openTime;
+    if (t === time) return i;
+    if (t < time) return -1;
+  }
+  return -1;
+}
+
+const MAX_DEPTH = 16; // 변수가 서로를 참조하다 끝없이 도는 것 방지
+
+export function operandValue(op: Operand, ctx: EvalContext, indexShift = 0, depth = 0): number {
+  if (depth > MAX_DEPTH) return NaN;
   switch (op.kind) {
+    case 'calc': {
+      const a = operandValue(op.a, ctx, indexShift, depth + 1);
+      const b = operandValue(op.b, ctx, indexShift, depth + 1);
+      switch (op.op) {
+        case '+':
+          return a + b;
+        case '-':
+          return a - b;
+        case '*':
+          return a * b;
+        case '/':
+          return b === 0 ? NaN : a / b;
+        case 'min':
+          return Math.min(a, b);
+        case 'max':
+          return Math.max(a, b);
+      }
+      return NaN;
+    }
+    case 'var': {
+      const v = ctx.vars?.[op.varId];
+      return v ? operandValue(v, ctx, indexShift, depth + 1) : NaN;
+    }
+    case 'stepCandle': {
+      const t = stepMark(ctx, op.seqId, op.step);
+      if (t === undefined) return NaN;
+      const i = indexOfTime(ctx.candles, t, ctx.index);
+      return i >= 0 ? ctx.candles[i][op.field] : NaN;
+    }
+    case 'stepRange': {
+      const t0 = stepMark(ctx, op.seqId, op.from);
+      if (t0 === undefined) return NaN;
+      const from = indexOfTime(ctx.candles, t0, ctx.index);
+      let to = ctx.index - indexShift;
+      if (op.to !== undefined) {
+        const t1 = stepMark(ctx, op.seqId, op.to);
+        if (t1 === undefined) return NaN;
+        to = indexOfTime(ctx.candles, t1, ctx.index);
+      }
+      if (from < 0 || to < from) return NaN;
+      let v = op.agg === 'max' ? -Infinity : Infinity;
+      for (let i = from; i <= to; i++) v = op.agg === 'max' ? Math.max(v, ctx.candles[i][op.field]) : Math.min(v, ctx.candles[i][op.field]);
+      return v;
+    }
     case 'value':
       return op.value;
     case 'price': {
@@ -167,6 +238,7 @@ function evalSequence(node: SequenceNode, ctx: EvalContext, trace?: EvalTrace): 
   if (st.lastTime > time) Object.assign(st, { stage: 0, waited: 0 }); // 시간 역행 = 새 데이터 → 초기화
 
   const advance = () => {
+    st.marks = [...(st.stage === 0 ? [] : (st.marks ?? []).slice(0, st.stage)), time];
     st.stage++;
     st.waited = 0;
     ctx.onStage?.({ nodeId: node.id, stage: st.stage, total, time, index: ctx.index });
@@ -234,18 +306,24 @@ export function hasActiveRules(group: GroupNode): boolean {
 // ───────────────────────── 전략 수준 판단 (백테스트/모의/실전 공용) ─────────────────────────
 
 export type Decision =
-  | { action: 'enter'; trace?: EvalTrace; stopPrice?: number }
+  | { action: 'enter'; trace?: EvalTrace; stopPrice?: number; takePrice?: number }
   | { action: 'exit'; reason: ExitReason; trace?: EvalTrace }
   | { action: 'hold'; trace?: EvalTrace };
 
 /** 봉 마감 시점 판단: 포지션 없으면 진입 규칙, 있으면 청산 규칙 */
 export function decideOnClose(strategy: Strategy, ctx: EvalContext, withTrace = false): Decision {
   const trace: EvalTrace | undefined = withTrace ? {} : undefined;
+  ctx.vars ??= varMap(strategy);
   if (!ctx.position) {
     const ok = evalNode(strategy.entry.rule, ctx, trace);
     if (!ok) return { action: 'hold', trace };
-    const stopPrice = strategy.exit.stopLossAt ? operandValue(strategy.exit.stopLossAt, ctx) : undefined;
-    return { action: 'enter', trace, stopPrice: Number.isFinite(stopPrice) ? stopPrice : undefined };
+    // 손절가·목표가를 식으로 정했다면 신호가 난 이 봉에서 계산해 고정
+    const at = (op?: Operand) => {
+      if (!op) return undefined;
+      const v = operandValue(op, ctx);
+      return Number.isFinite(v) ? v : NaN;
+    };
+    return { action: 'enter', trace, stopPrice: at(strategy.exit.stopLossAt), takePrice: at(strategy.exit.takeProfitAt) };
   }
   if (hasActiveRules(strategy.exit.rule)) {
     const ok = evalNode(strategy.exit.rule, ctx, trace);
@@ -263,9 +341,10 @@ export function entryLevels(
   side: 'long' | 'short',
   fillPrice: number,
   signalStop?: number,
+  signalTake?: number,
 ): { stopPrice?: number; takePrice?: number } | null {
   const d = dirOf(side);
-  const { stopLossPct, takeProfitPct, takeProfitRR, stopLossAt } = strategy.exit;
+  const { stopLossPct, takeProfitPct, takeProfitRR, stopLossAt, takeProfitAt } = strategy.exit;
   let stopPrice: number | undefined;
   if (stopLossAt) {
     if (signalStop === undefined || !Number.isFinite(signalStop)) return null;
@@ -275,7 +354,12 @@ export function entryLevels(
     stopPrice = fillPrice * (1 - (d * stopLossPct) / 100);
   }
   let takePrice: number | undefined;
-  if (takeProfitRR && takeProfitRR > 0 && stopPrice !== undefined) {
+  if (takeProfitAt) {
+    // 목표가가 계산되지 않았거나 이미 지나쳤으면(진입가보다 불리한 쪽) 진입하지 않음
+    if (signalTake === undefined || !Number.isFinite(signalTake)) return null;
+    if (d * (signalTake - fillPrice) <= 0) return null;
+    takePrice = signalTake;
+  } else if (takeProfitRR && takeProfitRR > 0 && stopPrice !== undefined) {
     takePrice = fillPrice + d * Math.abs(fillPrice - stopPrice) * takeProfitRR;
   } else if (takeProfitPct && takeProfitPct > 0) {
     takePrice = fillPrice * (1 + (d * takeProfitPct) / 100);

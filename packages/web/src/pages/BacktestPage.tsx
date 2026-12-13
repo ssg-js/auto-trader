@@ -4,6 +4,7 @@ import { describeUniverse, isMultiSymbol, type BacktestResult, type Candle } fro
 import { api } from '../api';
 import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts';
 import { Help, StrategyHelp } from '../components/Help';
+import { NumInput } from '../components/NumInput';
 import { MetricsGrid, SymbolTable, TradesTable } from '../components/Results';
 import { fmt, useAsync } from '../hooks';
 
@@ -127,15 +128,15 @@ export function BacktestPage() {
           </label>
           <label>
             초기 자본 (USDT)
-            <input type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
+            <NumInput min={0} value={capital} onChange={(v) => setCapital(v ?? 0)} />
           </label>
           <label>
             수수료 %
-            <input type="number" step="0.01" value={feePct} onChange={(e) => setFeePct(Number(e.target.value))} />
+            <NumInput min={0} step={0.01} value={feePct} onChange={(v) => setFeePct(v ?? 0)} />
           </label>
           <label>
             슬리피지 %
-            <input type="number" step="0.01" value={slip} onChange={(e) => setSlip(Number(e.target.value))} />
+            <NumInput min={0} step={0.01} value={slip} onChange={(v) => setSlip(v ?? 0)} />
           </label>
         </div>
         <div className="row-end">

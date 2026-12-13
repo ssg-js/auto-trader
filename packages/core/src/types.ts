@@ -51,12 +51,30 @@ export interface IndicatorRef {
 
 export type PositionField = 'pnlPct' | 'barsHeld' | 'drawdownFromPeakPct';
 
+export const CALC_OPS = ['+', '-', '*', '/', 'min', 'max'] as const;
+export type CalcOp = (typeof CALC_OPS)[number];
+
 export type Operand =
   | { kind: 'price'; field: PriceField; /** n 봉 전 값 */ offset?: number }
   | { kind: 'indicator'; indicator: IndicatorRef; offset?: number }
   | { kind: 'value'; value: number }
   /** 청산 규칙에서만 의미 있음 (포지션 없으면 NaN → 조건 false) */
-  | { kind: 'position'; field: PositionField };
+  | { kind: 'position'; field: PositionField }
+  /** 계산식: a (연산) b. 예) 저가 - ATR × 0.5 = calc(-, 저가, calc(*, ATR, 0.5)) */
+  | { kind: 'calc'; op: CalcOp; a: Operand; b: Operand }
+  /** 전략에 정의한 변수 */
+  | { kind: 'var'; varId: string }
+  /** 단계 블록에서 step 번째(0부터) 단계가 충족된 그 캔들의 가격 */
+  | { kind: 'stepCandle'; seqId: string; step: number; field: PriceField }
+  /** 단계 캔들 from 부터 to(없으면 지금 봉)까지 구간의 최고/최저 — 예) 두 바닥 사이 최고가 = 넥라인 */
+  | { kind: 'stepRange'; seqId: string; from: number; to?: number; field: PriceField; agg: 'max' | 'min' };
+
+/** 이름 붙인 계산값. 조건·손절·익절 어디서든 { kind:'var' } 로 다시 쓴다 */
+export interface Variable {
+  id: string;
+  name: string;
+  value: Operand;
+}
 
 export const COMPARATORS = ['>', '>=', '<', '<=', 'crossesAbove', 'crossesBelow'] as const;
 export type Comparator = (typeof COMPARATORS)[number];
@@ -135,6 +153,8 @@ export interface SequenceState {
   waited: number; // 마지막 단계 이후 지난 봉 수
   lastTime: number; // 마지막으로 평가한 봉의 openTime (같은 봉 중복 평가 방지)
   lastResult: boolean;
+  /** 각 단계가 충족된 캔들의 openTime (단계 캔들 값 계산용) */
+  marks?: number[];
 }
 export type SequenceStates = Record<string, SequenceState>;
 
@@ -160,6 +180,8 @@ export interface ExitConfig {
   stopLossAt?: Operand;
   /** 손익비 익절: 목표가 = 진입가 ± (진입가와 손절가 거리 × R). 손절(구조적 또는 %)이 있어야 동작 */
   takeProfitRR?: number;
+  /** 목표가 직접 지정: 진입 신호가 난 봉에서 이 값을 계산해 목표가로 고정 (예: 넥라인, 진입가 + ATR×2) */
+  takeProfitAt?: Operand;
 }
 
 /**
@@ -192,6 +214,8 @@ export interface Strategy {
   symbol: string;
   /** 없으면 single (symbol 사용) */
   universe?: Universe;
+  /** 이름 붙인 계산값 (조건·손절·익절에서 재사용) */
+  variables?: Variable[];
   /** 동시에 보유할 수 있는 최대 종목 수 (기본: 단일 1, 여러 종목 3). 같은 종목은 1포지션만 */
   maxPositions?: number;
   timeframe: Timeframe;

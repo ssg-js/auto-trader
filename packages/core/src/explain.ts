@@ -1,5 +1,6 @@
 import { INDICATORS } from './indicators';
 import { PATTERN_LABEL } from './describe';
+import { walkOperand, walkRuleOperands } from './tree';
 import {
   isMultiSymbol,
   maxPositionsOf,
@@ -39,6 +40,8 @@ export interface StrategyExplanation {
   example?: string;
   /** 쓰인 지표가 무엇인지 한 줄씩 */
   indicatorNotes: string[];
+  /** 변수: 이름 = 계산 방법 */
+  variables: { name: string; text: string }[];
   cautions: string[];
 }
 
@@ -58,8 +61,26 @@ const OUTPUT_NAME: Record<string, string> = {
 
 const ago = (offset?: number) => (offset ? `${offset}봉 전 ` : '');
 
-export function operandText(op: Operand): string {
+const CALC_TEXT = { '+': '+', '-': '−', '*': '×', '/': '÷' } as const;
+
+/** 변수 이름표 (operandText 가 변수 이름을 쓸 수 있게). explainStrategy 가 채운다 */
+let VAR_NAMES: Record<string, string> = {};
+
+export function operandText(op: Operand, vars: Record<string, string> = VAR_NAMES): string {
   switch (op.kind) {
+    case 'calc': {
+      const a = operandText(op.a, vars);
+      const b = operandText(op.b, vars);
+      if (op.op === 'min') return `${a}와(과) ${b} 중 더 작은 값`;
+      if (op.op === 'max') return `${a}와(과) ${b} 중 더 큰 값`;
+      return `(${a} ${CALC_TEXT[op.op]} ${b})`;
+    }
+    case 'var':
+      return `「${vars[op.varId] ?? '지워진 변수'}」`;
+    case 'stepCandle':
+      return `${op.step + 1}단계가 나온 캔들의 ${PRICE[op.field]}`;
+    case 'stepRange':
+      return `${op.from + 1}단계 캔들부터 ${op.to === undefined ? '지금' : `${op.to + 1}단계 캔들`}까지 가장 ${op.agg === 'max' ? '높은' : '낮은'} ${PRICE[op.field]}`;
     case 'value':
       return op.value.toLocaleString('en-US');
     case 'price':
@@ -142,11 +163,12 @@ const INDICATOR_HINT: Partial<Record<string, string>> = {
   ATR: 'ATR: 봉 하나가 평균적으로 움직이는 폭(변동성)',
 };
 
+function addHint(op: Operand, out: Set<string>) {
+  walkOperand(op, (o) => o.kind === 'indicator' && INDICATOR_HINT[o.indicator.type] && out.add(INDICATOR_HINT[o.indicator.type]!));
+}
+
 function indicatorHints(n: RuleNode, out: Set<string>) {
-  if (n.type === 'group') n.children.forEach((c) => indicatorHints(c, out));
-  else if (n.type === 'sequence') n.steps.forEach((s) => indicatorHints(s.rule, out));
-  else if (n.type === 'condition')
-    for (const op of [n.left, n.right]) if (op.kind === 'indicator' && INDICATOR_HINT[op.indicator.type]) out.add(INDICATOR_HINT[op.indicator.type]!);
+  walkRuleOperands(n, (o) => addHint(o, out));
 }
 
 function explainNode(n: RuleNode, depth: number, out: ExplainLine[]): void {
@@ -235,6 +257,7 @@ const TF_TEXT: Record<string, string> = {
 };
 
 export function explainStrategy(s: Strategy): StrategyExplanation {
+  VAR_NAMES = Object.fromEntries((s.variables ?? []).map((v) => [v.id, v.name || '이름 없는 변수']));
   const long = s.side !== 'short';
   const tf = `${TF_TEXT[s.timeframe] ?? s.timeframe}봉`;
   const multi = isMultiSymbol(s);
@@ -246,19 +269,33 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
   const hints = new Set<string>();
   indicatorHints(s.entry.rule, hints);
   indicatorHints(s.exit.rule, hints);
+  for (const op of [s.exit.stopLossAt, s.exit.takeProfitAt, ...(s.variables ?? []).map((v) => v.value)]) if (op) addHint(op, hints);
 
   // ── 청산 ──
   const exit: ExplainLine[] = [];
+  // 손절·목표가가 변수면 그 변수가 무엇인지 풀어서 같이 보여준다
+  const varDef = (op?: Operand) => {
+    if (op?.kind !== 'var') return '';
+    const v = s.variables?.find((x) => x.id === op.varId);
+    return v ? `「${v.name}」 = ${operandText(v.value)}. ` : '';
+  };
   if (ex.stopLossAt)
     exit.push({
       kind: 'cond',
       depth: 0,
       text: `손절: 진입 신호가 난 봉에서 잰 "${operandText(ex.stopLossAt)}" 가격에 닿으면`,
-      hint: `손절가는 진입하는 순간 고정됩니다. 그 가격이 이미 ${long ? '현재가보다 위' : '현재가보다 아래'}라면(이미 뚫림) 진입하지 않습니다.`,
+      hint: `${varDef(ex.stopLossAt)}손절가는 진입하는 순간 고정됩니다. 그 가격이 이미 ${long ? '현재가보다 위' : '현재가보다 아래'}라면(이미 뚫림) 진입하지 않습니다.`,
     });
   else if (ex.stopLossPct)
     exit.push({ kind: 'cond', depth: 0, text: `손절: 진입가보다 ${ex.stopLossPct}% ${long ? '내려가면' : '올라가면'}` });
-  if (ex.takeProfitRR)
+  if (ex.takeProfitAt)
+    exit.push({
+      kind: 'cond',
+      depth: 0,
+      text: `익절: 진입 신호가 난 봉에서 잰 "${operandText(ex.takeProfitAt)}" 가격에 닿으면`,
+      hint: `${varDef(ex.takeProfitAt)}목표가도 진입하는 순간 고정됩니다. 그 가격이 이미 ${long ? '현재가보다 아래' : '현재가보다 위'}라면(이미 지나침) 진입하지 않습니다.`,
+    });
+  else if (ex.takeProfitRR)
     exit.push({
       kind: 'cond',
       depth: 0,
@@ -317,7 +354,7 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
 
   const exitNames = [
     ex.stopLossAt || ex.stopLossPct ? '손절' : '',
-    ex.takeProfitRR || ex.takeProfitPct ? '익절' : '',
+    ex.takeProfitRR || ex.takeProfitPct || ex.takeProfitAt ? '익절' : '',
     ex.trailingStopPct ? '트레일링 스탑' : '',
     ex.rule.children.some((c) => !c.disabled) ? '지표 규칙' : '',
   ].filter(Boolean);
@@ -326,5 +363,6 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
     exitNames.length ? `${exitNames.join(' · ')} 중 먼저 오는 것으로 정리합니다.` : '청산 조건이 아직 없습니다.'
   }`;
 
-  return { headline, facts, entry, exit, flow, example, indicatorNotes: [...hints], cautions };
+  const variables = (s.variables ?? []).map((v) => ({ name: v.name || '이름 없는 변수', text: operandText(v.value) }));
+  return { headline, facts, entry, exit, flow, example, indicatorNotes: [...hints], variables, cautions };
 }

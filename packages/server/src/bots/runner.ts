@@ -189,7 +189,7 @@ export class BotRunner {
     const syms = [...this.closed].sort((a, b) => (this.rank.get(a) ?? 1e9) - (this.rank.get(b) ?? 1e9));
     this.closed.clear();
     const s = this.bot.strategy;
-    const candidates: { sym: string; price: number; stop?: number }[] = [];
+    const candidates: { sym: string; price: number; stop?: number; take?: number }[] = [];
 
     for (const sym of syms) {
       const candles = this.candles.get(sym);
@@ -214,7 +214,7 @@ export class BotRunner {
       );
       this.updateWatch(sym, d.trace);
       if (d.action === 'exit' && !this.acting.has(sym)) await this.exit(sym, price, d.reason);
-      else if (d.action === 'enter') candidates.push({ sym, price, stop: d.stopPrice });
+      else if (d.action === 'enter') candidates.push({ sym, price, stop: d.stopPrice, take: d.takePrice });
     }
 
     let free = maxPositionsOf(s) - Object.keys(this.bot.positions).length;
@@ -223,7 +223,7 @@ export class BotRunner {
         this.log('info', `${c.sym}: 진입 신호, 그러나 동시 보유 한도(${maxPositionsOf(s)}) 가득 참`);
         continue;
       }
-      if (await this.enter(c.sym, c.price, c.stop)) free--;
+      if (await this.enter(c.sym, c.price, c.stop, c.take)) free--;
     }
 
     if (syms.length) this.store.addEquity(this.bot.id, { time: this.bot.lastCandleTime ?? Date.now(), equity: await this.equity() });
@@ -259,13 +259,16 @@ export class BotRunner {
     return cash + pos;
   }
 
-  private async enter(sym: string, price: number, signalStop?: number): Promise<boolean> {
+  private async enter(sym: string, price: number, signalStop?: number, signalTake?: number): Promise<boolean> {
     const s = this.bot.strategy;
     const side = s.side ?? 'long';
     if (this.bot.positions[sym] || this.acting.has(sym)) return false;
     // 주문 전에 손절가가 유효한지 확인 (구조적 손절가가 이미 뚫렸으면 진입 안 함)
-    if (!entryLevels(s, side, price, signalStop)) {
-      this.log('warn', `${sym}: 진입 신호 무시 — 손절가(${signalStop?.toFixed(4)})가 현재가보다 불리하지 않음`);
+    if (!entryLevels(s, side, price, signalStop, signalTake)) {
+      this.log(
+        'warn',
+        `${sym}: 진입 신호 무시 — 손절가(${signalStop?.toPrecision(6) ?? '-'}) 또는 목표가(${signalTake?.toPrecision(6) ?? '-'})를 계산할 수 없거나 이미 지나침`,
+      );
       return false;
     }
     this.acting.add(sym);
@@ -277,7 +280,7 @@ export class BotRunner {
         return false;
       }
       const fill = await this.broker.open(side, sym, spend, price);
-      const lv = entryLevels(s, side, fill.price, signalStop) ?? {};
+      const lv = entryLevels(s, side, fill.price, signalStop, signalTake) ?? {};
       this.bot.positions[sym] = {
         symbol: sym,
         side,

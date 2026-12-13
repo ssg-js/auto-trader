@@ -1,4 +1,4 @@
-import { describeRule, describeUniverse, uid, type Strategy } from '@auto-trader/core';
+import { describeRule, describeUniverse, uid, varNames, type Strategy } from '@auto-trader/core';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { StrategyHelp } from '../components/Help';
@@ -46,12 +46,14 @@ export function StrategiesPage() {
             {s.description && <p className="muted small">{s.description}</p>}
             <div className="rule-summary">
               <div>
-                <b className={s.side === 'short' ? 'down' : 'up'}>진입</b> <code>{describeRule(s.entry.rule)}</code>
+                <b className={s.side === 'short' ? 'down' : 'up'}>진입</b> <code>{describeRule(s.entry.rule, varNames(s))}</code>
               </div>
               <div>
-                <b className="muted">청산</b> <code>{describeRule(s.exit.rule)}</code>
+                <b className="muted">청산</b> <code>{describeRule(s.exit.rule, varNames(s))}</code>
                 {s.exit.stopLossAt ? <span className="tag">구조적 손절</span> : null}
                 {s.exit.takeProfitRR ? <span className="tag">목표 {s.exit.takeProfitRR}R</span> : null}
+                {s.exit.takeProfitAt ? <span className="tag">목표가 지정</span> : null}
+                {s.variables?.length ? <span className="tag">변수 {s.variables.length}</span> : null}
                 {s.exit.takeProfitPct ? <span className="tag">익절 {s.exit.takeProfitPct}%</span> : null}
                 {s.exit.stopLossPct ? <span className="tag">손절 {s.exit.stopLossPct}%</span> : null}
                 {s.exit.trailingStopPct ? <span className="tag">트레일링 {s.exit.trailingStopPct}%</span> : null}

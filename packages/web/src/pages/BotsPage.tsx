@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { describeUniverse, dirOf, isMultiSymbol, positionValue } from '@auto-trader/core';
 import { api, type Bot, type BotMode } from '../api';
 import { Help, StrategyHelp } from '../components/Help';
+import { NumInput } from '../components/NumInput';
 import { fmt, useAsync, useMeta, useServerEvents } from '../hooks';
 
 export function BotsPage() {
@@ -95,7 +96,7 @@ export function BotsPage() {
           {mode === 'paper' && (
             <label>
               가상 자산 (USDT)
-              <input type="number" value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
+              <NumInput min={0} value={capital} onChange={(v) => setCapital(v ?? 0)} />
             </label>
           )}
         </div>

@@ -1,5 +1,5 @@
 import { describeIndicator } from './indicators';
-import type { CandlePattern, Comparator, Operand, RuleNode } from './types';
+import type { CalcOp, CandlePattern, Comparator, Operand, RuleNode } from './types';
 
 export const PATTERN_LABEL: Record<CandlePattern, string> = {
   bullish: '양봉',
@@ -22,8 +22,24 @@ export const COMPARATOR_LABEL: Record<Comparator, string> = {
   crossesBelow: '하향 돌파',
 };
 
-export function describeOperand(op: Operand): string {
+export const CALC_LABEL: Record<CalcOp, string> = { '+': '+', '-': '−', '*': '×', '/': '÷', min: '더 작은 값', max: '더 큰 값' };
+
+/** 변수 id → 이름 (설명 문구에 이름을 쓰기 위해) */
+export type VarNames = Record<string, string>;
+
+export function describeOperand(op: Operand, vars: VarNames = {}): string {
   switch (op.kind) {
+    case 'calc': {
+      const a = describeOperand(op.a, vars);
+      const b = describeOperand(op.b, vars);
+      return op.op === 'min' || op.op === 'max' ? `${op.op}(${a}, ${b})` : `(${a} ${CALC_LABEL[op.op]} ${b})`;
+    }
+    case 'var':
+      return `[${vars[op.varId] ?? '변수'}]`;
+    case 'stepCandle':
+      return `${op.step + 1}단계 캔들 ${PRICE_LABEL[op.field]}`;
+    case 'stepRange':
+      return `${op.from + 1}단계~${op.to === undefined ? '지금' : `${op.to + 1}단계`} ${op.agg === 'max' ? '최고' : '최저'} ${PRICE_LABEL[op.field]}`;
     case 'value':
       return String(op.value);
     case 'price':
@@ -36,20 +52,23 @@ export function describeOperand(op: Operand): string {
 }
 
 /** 사람이 읽는 규칙 문자열. 예: (RSI(14) 상향 돌파 30 AND 종가 > EMA(200)) */
-export function describeRule(node: RuleNode): string {
+export function describeRule(node: RuleNode, vars: VarNames = {}): string {
   if (node.type === 'pattern') {
     const n = node.pattern.startsWith('consecutive') ? ` ${node.count ?? 3}개` : '';
     return `[${PATTERN_LABEL[node.pattern]}${n}${node.offset ? ` ${node.offset}봉 전` : ''}]`;
   }
   if (node.type === 'sequence')
     return node.steps
-      .map((s, i) => `${i + 1}) ${describeRule(s.rule)}${i > 0 && s.withinBars ? ` (${s.withinBars}봉 내)` : ''}`)
+      .map((s, i) => `${i + 1}) ${describeRule(s.rule, vars)}${i > 0 && s.withinBars ? ` (${s.withinBars}봉 내)` : ''}`)
       .join(' → ');
   if (node.type === 'condition')
-    return `${describeOperand(node.left)} ${COMPARATOR_LABEL[node.comparator]} ${describeOperand(node.right)}`;
+    return `${describeOperand(node.left, vars)} ${COMPARATOR_LABEL[node.comparator]} ${describeOperand(node.right, vars)}`;
   const inner = node.children
     .filter((c) => !c.disabled)
-    .map(describeRule)
+    .map((c) => describeRule(c, vars))
     .join(` ${node.op} `);
   return `${node.negate ? 'NOT ' : ''}(${inner || '없음'})`;
 }
+
+export const varNames = (s: { variables?: { id: string; name: string }[] }): VarNames =>
+  Object.fromEntries((s.variables ?? []).map((v) => [v.id, v.name || '이름 없는 변수']));

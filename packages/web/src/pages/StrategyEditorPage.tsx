@@ -1,12 +1,40 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { describeOperand, describeRule, ind, newStrategy, TIMEFRAMES, validateStrategy, type Strategy, type Timeframe } from '@auto-trader/core';
+import {
+  explainStrategy,
+  ind,
+  newStrategy,
+  operandText,
+  sequencesOf,
+  TIMEFRAMES,
+  uid,
+  validateStrategy,
+  walkOperand,
+  walkRuleOperands,
+  type Operand,
+  type Strategy,
+  type Timeframe,
+  type Variable,
+} from '@auto-trader/core';
 import { api } from '../api';
 import { Help, StrategyHelp } from '../components/Help';
-import { OperandEditor, RuleBuilder } from '../components/RuleBuilder';
+import { NumInput } from '../components/NumInput';
+import { OperandEditor, OperandScopeProvider } from '../components/OperandEditor';
+import { RuleBuilder } from '../components/RuleBuilder';
+import type { HelpTopic } from '../help';
 
 const POPULAR = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT'];
+/** 손절가·목표가·변수에 쓸 수 있는 값 종류 (포지션 값은 진입 전이라 불가) */
+const PRICE_KINDS: Operand['kind'][] = ['indicator', 'price', 'value', 'calc', 'var', 'stepCandle', 'stepRange'];
 
+/**
+ * 전략 편집 화면 — 위에서 아래로 한 번에 읽히는 순서:
+ *   ① 무엇을 거래할까 (종목·봉 주기·방향)
+ *   ② 변수 (선택) — 캔들 가격의 차이·비율 같은 계산값에 이름을 붙여 여러 곳에서 씀
+ *   ③ 언제 들어갈까 (진입 조건 + 진입 금액)
+ *   ④ 언제 나올까 (손절 · 익절 · 트레일링 · 지표 청산)
+ *   ⑤ 한눈에 보기
+ */
 export function StrategyEditorPage() {
   const { id } = useParams();
   const isNew = !id || id === 'new';
@@ -27,6 +55,7 @@ export function StrategyEditorPage() {
   if (!s) return <div className="page">{err ? <div className="alert error">{err}</div> : '불러오는 중…'}</div>;
 
   const set = (patch: Partial<Strategy>) => setS({ ...s, ...patch });
+  const setExit = (patch: Partial<Strategy['exit']>) => set({ exit: { ...s.exit, ...patch } });
   const long = s.side !== 'short';
 
   const save = async (then?: 'backtest') => {
@@ -45,198 +74,129 @@ export function StrategyEditorPage() {
   };
 
   return (
-    <div className="page editor">
-      <header className="page-head sticky">
-        <div className="title-row">
-          {/* 입력 칸이 글자 길이만큼만 커지도록 (도움말 ? 가 이름 바로 옆에 붙게) */}
-          <span className="autosize" data-value={s.name || '전략 이름'}>
-            <input className="title-input" size={1} value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="전략 이름" />
-          </span>
-          <StrategyHelp strategy={s} />
-        </div>
-        <div className="head-actions">
-          <button className="btn ghost sm" onClick={() => setShowJson(!showJson)}>
-            {showJson ? '블록' : 'JSON'}
-          </button>
-          <button className="btn" disabled={saving || blocking.length > 0} onClick={() => save('backtest')}>
-            저장 후 백테스트
-          </button>
-          <button className="btn primary" disabled={saving || blocking.length > 0} onClick={() => save()}>
-            {saving ? '저장 중…' : '저장'}
-          </button>
-        </div>
-      </header>
+    <OperandScopeProvider strategy={s}>
+      <div className="page editor">
+        <header className="page-head sticky">
+          <div className="title-row">
+            {/* 입력 칸이 글자 길이만큼만 커지도록 (도움말 ? 가 이름 바로 옆에 붙게) */}
+            <span className="autosize" data-value={s.name || '전략 이름'}>
+              <input className="title-input" size={1} value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="전략 이름" />
+            </span>
+            <StrategyHelp strategy={s} />
+          </div>
+          <div className="head-actions">
+            <button className="btn ghost sm" onClick={() => setShowJson(!showJson)}>
+              {showJson ? '블록' : 'JSON'}
+            </button>
+            <button className="btn" disabled={saving || blocking.length > 0} onClick={() => save('backtest')}>
+              저장 후 백테스트
+            </button>
+            <button className="btn primary" disabled={saving || blocking.length > 0} onClick={() => save()}>
+              {saving ? '저장 중…' : '저장'}
+            </button>
+          </div>
+        </header>
 
-      {err && <div className="alert error">{err}</div>}
-      {issues.length > 0 && (
-        <div className={`alert ${blocking.length ? 'error' : 'warn'}`}>
-          {issues.map((i) => (
-            <div key={i.path + i.message}>• {i.message}</div>
-          ))}
-        </div>
-      )}
+        {err && <div className="alert error">{err}</div>}
+        {issues.length > 0 && (
+          <div className={`alert ${blocking.length ? 'error' : 'warn'}`}>
+            {issues.map((i) => (
+              <div key={i.path + i.message}>• {i.message}</div>
+            ))}
+          </div>
+        )}
 
-      {showJson ? (
-        <JsonEditor value={s} onChange={setS} />
-      ) : (
-        <>
-          <section className="card">
-            <h3>기본 설정</h3>
-            <div className="form-grid">
-              <label>
-                <span className="lbl">
-                  봉 주기 <Help topic="timeframe" />
-                </span>
-                <select value={s.timeframe} onChange={(e) => set({ timeframe: e.target.value as Timeframe })}>
-                  {TIMEFRAMES.map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span className="lbl">
-                  방향 <Help topic="side" />
-                </span>
-                <select value={s.side} onChange={(e) => set({ side: e.target.value as Strategy['side'] })}>
-                  <option value="long">롱 (오르면 수익)</option>
-                  <option value="short">숏 (내리면 수익 · 모의 전용)</option>
-                </select>
-              </label>
-              <label className="span2">
-                설명
-                <input value={s.description ?? ''} onChange={(e) => set({ description: e.target.value })} placeholder="이 전략의 아이디어" />
-              </label>
-            </div>
-          </section>
+        {showJson ? (
+          <JsonEditor value={s} onChange={setS} />
+        ) : (
+          <>
+            <TargetCard s={s} set={set} />
+            <VariablesCard s={s} set={set} />
 
-          <UniverseCard s={s} set={set} />
-
-          <section className="card flow-step entry">
-            <div className="step-head">
-              <span className="step-dot up">1</span>
-              <h3>{long ? '매수(롱 진입) 조건' : '숏 진입 조건'}</h3>
-              <Help topic="entryRule" />
-              <span className="muted small">봉이 마감될 때 아래 블록이 참이면 그 봉 종가(= 다음 봉 시가)에 진입</span>
-            </div>
-            <RuleBuilder node={s.entry.rule} onChange={(rule) => set({ entry: { ...s.entry, rule } })} />
-            <div className="form-grid sizing">
-              <label>
-                <span className="lbl">
-                  진입 금액 방식 <Help topic="sizing" />
-                </span>
-                <select
-                  value={s.entry.sizing.type}
-                  onChange={(e) =>
-                    set({
-                      entry: {
-                        ...s.entry,
-                        sizing: e.target.value === 'fixedQuote' ? { type: 'fixedQuote', value: 100 } : { type: 'percentOfEquity', value: 20 },
-                      },
-                    })
-                  }
-                >
-                  <option value="percentOfEquity">가용 자산의 %</option>
-                  <option value="fixedQuote">고정 금액 (USDT)</option>
-                </select>
-              </label>
-              <label>
-                {s.entry.sizing.type === 'percentOfEquity' ? '비율 (%)' : '금액 (USDT)'}
-                <input
-                  type="number"
-                  value={s.entry.sizing.value}
-                  onChange={(e) => set({ entry: { ...s.entry, sizing: { ...s.entry.sizing, value: Number(e.target.value) } } })}
-                />
-              </label>
-            </div>
-          </section>
-
-          <section className="card flow-step exit">
-            <div className="step-head">
-              <span className="step-dot down">2</span>
-              <h3>{long ? '매도(청산) 조건' : '숏 청산 조건'}</h3>
-              <Help topic="exitRule" />
-              <span className="muted small">보유 중일 때 — 지표 규칙 또는 가격 기반 익절/손절 중 먼저 충족되는 것</span>
-            </div>
-            <RuleBuilder node={s.exit.rule} allowPosition onChange={(rule) => set({ exit: { ...s.exit, rule } })} />
-            <div className="form-grid risk">
-              <label>
-                <span className="lbl down">
-                  손절 방식 <Help topic="stopLoss" />
-                </span>
-                <select
-                  value={s.exit.stopLossAt ? 'level' : 'pct'}
-                  onChange={(e) =>
-                    set({
-                      exit: {
-                        ...s.exit,
-                        stopLossAt: e.target.value === 'level' ? ind(long ? 'LOWEST' : 'HIGHEST', { period: 2 }) : undefined,
-                        stopLossPct: e.target.value === 'level' ? undefined : (s.exit.stopLossPct ?? 3),
-                      },
-                    })
-                  }
-                >
-                  <option value="pct">진입가 대비 %</option>
-                  <option value="level">구조적 (진입 시점 가격/지표)</option>
-                </select>
-              </label>
-              {s.exit.stopLossAt ? (
-                <label className="span3">
-                  <span className="down">손절가 = 신호 봉에서 계산한 값</span>
-                  <OperandEditor value={s.exit.stopLossAt} only={['indicator', 'price']} onChange={(stopLossAt) => set({ exit: { ...s.exit, stopLossAt } })} />
+            {/* ③ 진입 */}
+            <section className="card flow-step entry">
+              <StepHead n={3} cls="up" title={long ? '언제 살까 — 진입 조건' : '언제 숏 할까 — 진입 조건'} help="entryRule">
+                봉이 마감될 때 아래 블록이 참이면 그 봉 종가(= 다음 봉 시가)에 {long ? '매수' : '공매도'}
+              </StepHead>
+              <RuleBuilder node={s.entry.rule} onChange={(rule) => set({ entry: { ...s.entry, rule } })} />
+              <div className="form-grid sizing">
+                <label>
+                  <span className="lbl">
+                    진입 금액 방식 <Help topic="sizing" />
+                  </span>
+                  <select
+                    value={s.entry.sizing.type}
+                    onChange={(e) =>
+                      set({
+                        entry: {
+                          ...s.entry,
+                          sizing: e.target.value === 'fixedQuote' ? { type: 'fixedQuote', value: 100 } : { type: 'percentOfEquity', value: 20 },
+                        },
+                      })
+                    }
+                  >
+                    <option value="percentOfEquity">총 자산의 %</option>
+                    <option value="fixedQuote">고정 금액 (USDT)</option>
+                  </select>
                 </label>
-              ) : (
-                <NumField label="손절 %" cls="down" value={s.exit.stopLossPct} onChange={(v) => set({ exit: { ...s.exit, stopLossPct: v } })} />
-              )}
-              <label>
-                <span className="lbl up">
-                  익절 방식 <Help topic="takeProfit" />
-                </span>
-                <select
-                  value={s.exit.takeProfitRR ? 'rr' : 'pct'}
-                  onChange={(e) =>
-                    set({
-                      exit: {
-                        ...s.exit,
-                        takeProfitRR: e.target.value === 'rr' ? 3 : undefined,
-                        takeProfitPct: e.target.value === 'rr' ? undefined : (s.exit.takeProfitPct ?? 5),
-                      },
-                    })
-                  }
-                >
-                  <option value="pct">진입가 대비 %</option>
-                  <option value="rr">손익비 (손절 폭 × R)</option>
-                </select>
-              </label>
-              {s.exit.takeProfitRR ? (
-                <NumField label="R 배수" cls="up" value={s.exit.takeProfitRR} onChange={(v) => set({ exit: { ...s.exit, takeProfitRR: v } })} />
-              ) : (
-                <NumField label="익절 %" cls="up" value={s.exit.takeProfitPct} onChange={(v) => set({ exit: { ...s.exit, takeProfitPct: v } })} />
-              )}
-              <NumField label="트레일링 스탑 %" cls="down" help="trailing" value={s.exit.trailingStopPct} onChange={(v) => set({ exit: { ...s.exit, trailingStopPct: v } })} />
-            </div>
-          </section>
+                <label>
+                  {s.entry.sizing.type === 'percentOfEquity' ? '비율 (%)' : '금액 (USDT)'}
+                  <NumInput
+                    min={0}
+                    max={s.entry.sizing.type === 'percentOfEquity' ? 100 : undefined}
+                    value={s.entry.sizing.value}
+                    onChange={(v) => set({ entry: { ...s.entry, sizing: { ...s.entry.sizing, value: v ?? 0 } } })}
+                  />
+                </label>
+              </div>
+            </section>
 
-          <section className="card summary">
-            <h3>요약</h3>
-            <div className="mono small">
-              <div>
-                <b className={long ? 'up' : 'down'}>{long ? 'LONG' : 'SHORT'}</b> {describeRule(s.entry.rule)}
+            {/* ④ 청산 */}
+            <section className="card flow-step exit">
+              <StepHead n={4} cls="down" title="언제 나올까 — 청산" help="exitRule">
+                아래 중 가장 먼저 일어나는 것으로 정리. 손절·익절은 가격이 닿는 즉시
+              </StepHead>
+              <div className="exit-rows">
+                <StopRow s={s} setExit={setExit} />
+                <TakeRow s={s} setExit={setExit} />
+                <div className="exit-row">
+                  <span className="lbl exit-name">
+                    트레일링 스탑 <Help topic="trailing" />
+                  </span>
+                  <div className="exit-body">
+                    <label className="inline">
+                      {long ? '최고가' : '최저가'}에서
+                      <NumInput allowEmpty min={0} step={0.1} placeholder="사용 안 함" value={s.exit.trailingStopPct} onChange={(v) => setExit({ trailingStopPct: v })} />% 되돌아오면
+                    </label>
+                  </div>
+                </div>
               </div>
-              <div>
-                <b className="muted">EXIT</b> {describeRule(s.exit.rule)}
-                {s.exit.stopLossAt ? ` OR 손절 @ 진입 시 ${describeOperand(s.exit.stopLossAt)}` : ''}
-                {s.exit.takeProfitRR ? ` OR 목표 = 손절 폭 × ${s.exit.takeProfitRR}` : ''}
-                {s.exit.takeProfitPct ? ` OR 수익 ≥ ${s.exit.takeProfitPct}%` : ''}
-                {s.exit.stopLossPct ? ` OR 손실 ≥ ${s.exit.stopLossPct}%` : ''}
-                {s.exit.trailingStopPct ? ` OR 고점대비 -${s.exit.trailingStopPct}%` : ''}
-              </div>
-            </div>
-          </section>
-        </>
-      )}
+              <h4 className="sub-head">
+                지표로 청산 <span className="muted small">(선택) 봉이 마감될 때 아래가 참이면 청산</span>
+              </h4>
+              <RuleBuilder node={s.exit.rule} allowPosition onChange={(rule) => setExit({ rule })} />
+            </section>
+
+            <SummaryCard s={s} />
+          </>
+        )}
+      </div>
+    </OperandScopeProvider>
+  );
+}
+
+function StepHead({ n, cls, title, help, children }: { n: number; cls?: string; title: string; help?: HelpTopic; children?: React.ReactNode }) {
+  return (
+    <div className="step-head">
+      <span className={`step-dot ${cls ?? ''}`}>{n}</span>
+      <h3>{title}</h3>
+      {help && <Help topic={help} />}
+      {children && <span className="muted small">{children}</span>}
     </div>
   );
 }
+
+// ───────────────────────── ① 무엇을 거래할까 ─────────────────────────
 
 const UNIVERSE_MODES = [
   ['single', '단일 종목', '한 종목만 매매'],
@@ -244,7 +204,7 @@ const UNIVERSE_MODES = [
   ['all', '전체 종목', '거래대금 조건을 통과한 모든 종목 감시'],
 ] as const;
 
-function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => void }) {
+function TargetCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => void }) {
   const mode = s.universe?.mode ?? 'single';
   const u = s.universe ?? { mode: 'single' as const };
   const setU = (patch: Partial<NonNullable<Strategy['universe']>>) => set({ universe: { ...u, ...patch } });
@@ -262,10 +222,8 @@ function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => 
   };
 
   return (
-    <section className="card">
-      <h3>
-        대상 종목 <Help topic="universe" />
-      </h3>
+    <section className="card flow-step target">
+      <StepHead n={1} title="무엇을 거래할까" help="universe" />
       <div className="mode-switch three">
         {UNIVERSE_MODES.map(([m, label, desc]) => (
           <button key={m} className={mode === m ? 'on paper' : ''} onClick={() => changeMode(m)}>
@@ -313,11 +271,11 @@ function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => 
             </label>
             <label>
               24시간 거래대금 하한
-              <input type="number" value={u.minQuoteVolume24h ?? 0} onChange={(e) => setU({ minQuoteVolume24h: Number(e.target.value) })} />
+              <NumInput min={0} step={1_000_000} value={u.minQuoteVolume24h ?? 0} onChange={(v) => setU({ minQuoteVolume24h: v ?? 0 })} />
             </label>
             <label>
               거래대금 상위 N 개
-              <input type="number" min={1} max={1000} value={u.maxSymbols ?? 100} onChange={(e) => setU({ maxSymbols: Number(e.target.value) })} />
+              <NumInput integer min={1} max={1000} value={u.maxSymbols ?? 100} onChange={(v) => setU({ maxSymbols: v ?? 100 })} />
             </label>
             <label>
               제외 종목
@@ -329,14 +287,40 @@ function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => 
             </label>
           </>
         )}
+      </div>
+
+      <div className="form-grid basics">
+        <label>
+          <span className="lbl">
+            봉 주기 <Help topic="timeframe" />
+          </span>
+          <select value={s.timeframe} onChange={(e) => set({ timeframe: e.target.value as Timeframe })}>
+            {TIMEFRAMES.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="lbl">
+            방향 <Help topic="side" />
+          </span>
+          <select value={s.side} onChange={(e) => set({ side: e.target.value as Strategy['side'] })}>
+            <option value="long">롱 (오르면 수익)</option>
+            <option value="short">숏 (내리면 수익 · 모의 전용)</option>
+          </select>
+        </label>
         {mode !== 'single' && (
           <label>
             <span className="lbl">
               동시 보유 최대 종목 수 <Help topic="maxPositions" />
             </span>
-            <input type="number" min={1} value={s.maxPositions ?? 3} onChange={(e) => set({ maxPositions: Math.max(1, Number(e.target.value)) })} />
+            <NumInput integer min={1} value={s.maxPositions ?? 3} onChange={(v) => set({ maxPositions: v ?? 1 })} />
           </label>
         )}
+        <label className={mode !== 'single' ? '' : 'span2'}>
+          설명 <span className="muted small">(선택)</span>
+          <input value={s.description ?? ''} onChange={(e) => set({ description: e.target.value })} placeholder="이 전략의 아이디어" />
+        </label>
       </div>
 
       {mode !== 'single' && (
@@ -377,33 +361,229 @@ function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => 
   );
 }
 
-function NumField({
-  label,
-  cls,
-  value,
-  onChange,
-  help,
-}: {
-  label: string;
-  cls?: string;
-  value?: number;
-  onChange: (v: number | undefined) => void;
-  help?: Parameters<typeof Help>[0]['topic'];
-}) {
+// ───────────────────────── ② 변수 ─────────────────────────
+
+/** 변수가 전략 안에서 몇 번 쓰였는지 (지울 때 경고용) */
+function varUsage(s: Strategy, varId: string): number {
+  let n = 0;
+  const count = (o: Operand) => o.kind === 'var' && o.varId === varId && n++;
+  walkRuleOperands(s.entry.rule, count);
+  walkRuleOperands(s.exit.rule, count);
+  for (const op of [s.exit.stopLossAt, s.exit.takeProfitAt]) if (op) walkOperand(op, count);
+  for (const v of s.variables ?? []) if (v.id !== varId) walkOperand(v.value, count);
+  return n;
+}
+
+/** 자주 쓰는 계산값 예시 — 눌러서 바로 변수로 추가 */
+function presets(s: Strategy): { label: string; make: () => Omit<Variable, 'id'> }[] {
+  const seq = sequencesOf(s).find((q) => q.where === 'entry');
+  const price = (field: 'open' | 'high' | 'low' | 'close'): Operand => ({ kind: 'price', field });
+  const out: { label: string; make: () => Omit<Variable, 'id'> }[] = [
+    { label: '최근 2봉 최저가', make: () => ({ name: '최근 2봉 최저가', value: ind('LOWEST', { period: 2 }) }) },
+    {
+      label: '저가 − ATR × 0.5',
+      make: () => ({
+        name: '저가 아래 여유',
+        value: { kind: 'calc', op: '-', a: price('low'), b: { kind: 'calc', op: '*', a: ind('ATR', { period: 14 }), b: { kind: 'value', value: 0.5 } } },
+      }),
+    },
+    {
+      label: '캔들 몸통 크기',
+      make: () => ({
+        name: '몸통 크기',
+        value: { kind: 'calc', op: '-', a: { kind: 'calc', op: 'max', a: price('close'), b: price('open') }, b: { kind: 'calc', op: 'min', a: price('close'), b: price('open') } },
+      }),
+    },
+  ];
+  if (seq) {
+    out.push(
+      { label: '1단계 캔들 저가', make: () => ({ name: '첫 바닥 저가', value: { kind: 'stepCandle', seqId: seq.id, step: 0, field: 'low' } }) },
+      {
+        label: '넥라인 (1단계~지금 최고가)',
+        make: () => ({ name: '넥라인', value: { kind: 'stepRange', seqId: seq.id, from: 0, field: 'high', agg: 'max' } }),
+      },
+    );
+  }
+  return out;
+}
+
+function VariablesCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => void }) {
+  const vars = s.variables ?? [];
+  const setVars = (variables: Variable[]) => set({ variables });
+  const names = Object.fromEntries(vars.map((v) => [v.id, v.name]));
+  const add = (v: Omit<Variable, 'id'>) => {
+    let name = v.name;
+    for (let i = 2; vars.some((x) => x.name === name); i++) name = `${v.name} ${i}`;
+    setVars([...vars, { id: uid('v'), ...v, name }]);
+  };
+
   return (
-    <label>
-      <span className={`lbl ${cls ?? ''}`}>
-        {label} {help && <Help topic={help} />}
+    <section className="card flow-step vars">
+      <StepHead n={2} title="변수" help="variables">
+        (선택) 캔들 가격의 차이·비율 같은 계산값에 이름을 붙여 조건·손절·익절에서 다시 씀
+      </StepHead>
+      {vars.length > 0 && (
+        <div className="var-list">
+          {vars.map((v, i) => (
+            <div className="var-row" key={v.id}>
+              <input
+                className="var-name"
+                value={v.name}
+                placeholder="변수 이름"
+                onChange={(e) => setVars(vars.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+              />
+              <span className="eq">=</span>
+              <OperandEditor value={v.value} only={PRICE_KINDS} onChange={(value) => setVars(vars.map((x, j) => (j === i ? { ...x, value } : x)))} />
+              <span className="spacer" />
+              <button
+                className="icon danger"
+                title="변수 삭제"
+                onClick={() => {
+                  const used = varUsage(s, v.id);
+                  if (used && !confirm(`"${v.name}" 변수를 ${used}곳에서 쓰고 있습니다. 지우면 그곳은 오류로 표시됩니다. 지울까요?`)) return;
+                  setVars(vars.filter((x) => x.id !== v.id));
+                }}
+              >
+                ✕
+              </button>
+              <div className="var-text muted small">= {operandText(v.value, names)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="blk-foot var-foot">
+        <button className="btn ghost sm" onClick={() => add({ name: `변수 ${vars.length + 1}`, value: { kind: 'price', field: 'low' } })}>
+          + 변수 추가
+        </button>
+        <span className="muted small">예시:</span>
+        {presets(s).map((p) => (
+          <button key={p.label} className="chip" onClick={() => add(p.make())}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ───────────────────────── ④ 손절 · 익절 ─────────────────────────
+
+type SetExit = (p: Partial<Strategy['exit']>) => void;
+
+function StopRow({ s, setExit }: { s: Strategy; setExit: SetExit }) {
+  const ex = s.exit;
+  const long = s.side !== 'short';
+  // 방식은 값과 따로 기억 (값을 지우거나 0 을 치는 중에 칸이 사라지지 않도록)
+  const [mode, setMode] = useState(ex.stopLossAt ? 'at' : ex.stopLossPct !== undefined ? 'pct' : 'none');
+  const names = Object.fromEntries((s.variables ?? []).map((v) => [v.id, v.name]));
+  return (
+    <div className="exit-row">
+      <span className="lbl exit-name down">
+        손절 <Help topic="stopLoss" />
       </span>
-      <input
-        type="number"
-        step="0.1"
-        min={0}
-        placeholder="사용 안 함"
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-      />
-    </label>
+      <div className="exit-body">
+        <select
+          value={mode}
+          onChange={(e) => {
+            const m = e.target.value;
+            setMode(m);
+            setExit({
+              stopLossPct: m === 'pct' ? (ex.stopLossPct || 3) : undefined,
+              stopLossAt: m === 'at' ? (ex.stopLossAt ?? ind(long ? 'LOWEST' : 'HIGHEST', { period: 2 })) : undefined,
+            });
+          }}
+        >
+          <option value="none">사용 안 함</option>
+          <option value="pct">진입가 대비 %</option>
+          <option value="at">가격 지정 (값·계산식·변수)</option>
+        </select>
+        {mode === 'pct' && (
+          <label className="inline">
+            진입가보다
+            <NumInput min={0} step={0.1} value={ex.stopLossPct} onChange={(v) => setExit({ stopLossPct: v })} />% {long ? '내려가면' : '올라가면'}
+          </label>
+        )}
+        {mode === 'at' && ex.stopLossAt && (
+          <>
+            <OperandEditor value={ex.stopLossAt} only={PRICE_KINDS} onChange={(stopLossAt) => setExit({ stopLossAt })} />
+            <div className="exit-text muted small">→ 진입 신호가 난 봉에서 잰 {operandText(ex.stopLossAt, names)}에 닿으면 손절</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TakeRow({ s, setExit }: { s: Strategy; setExit: SetExit }) {
+  const ex = s.exit;
+  const long = s.side !== 'short';
+  const [mode, setMode] = useState(ex.takeProfitAt ? 'at' : ex.takeProfitRR !== undefined ? 'rr' : ex.takeProfitPct !== undefined ? 'pct' : 'none');
+  const names = Object.fromEntries((s.variables ?? []).map((v) => [v.id, v.name]));
+  return (
+    <div className="exit-row">
+      <span className="lbl exit-name up">
+        익절 <Help topic="takeProfit" />
+      </span>
+      <div className="exit-body">
+        <select
+          value={mode}
+          onChange={(e) => {
+            const m = e.target.value;
+            setMode(m);
+            setExit({
+              takeProfitPct: m === 'pct' ? (ex.takeProfitPct || 5) : undefined,
+              takeProfitRR: m === 'rr' ? (ex.takeProfitRR || 2) : undefined,
+              takeProfitAt: m === 'at' ? (ex.takeProfitAt ?? ind(long ? 'HIGHEST' : 'LOWEST', { period: 20 })) : undefined,
+            });
+          }}
+        >
+          <option value="none">사용 안 함</option>
+          <option value="pct">진입가 대비 %</option>
+          <option value="rr">손익비 (손절 폭 × R)</option>
+          <option value="at">가격 지정 (값·계산식·변수)</option>
+        </select>
+        {mode === 'pct' && (
+          <label className="inline">
+            진입가보다
+            <NumInput min={0} step={0.1} value={ex.takeProfitPct} onChange={(v) => setExit({ takeProfitPct: v })} />% {long ? '오르면' : '내리면'}
+          </label>
+        )}
+        {mode === 'rr' && (
+          <label className="inline">
+            손절 폭의
+            <NumInput min={0} step={0.5} value={ex.takeProfitRR} onChange={(v) => setExit({ takeProfitRR: v })} />배 {long ? '오르면' : '내리면'}
+          </label>
+        )}
+        {mode === 'at' && ex.takeProfitAt && (
+          <>
+            <OperandEditor value={ex.takeProfitAt} only={PRICE_KINDS} onChange={(takeProfitAt) => setExit({ takeProfitAt })} />
+            <div className="exit-text muted small">→ 진입 신호가 난 봉에서 잰 {operandText(ex.takeProfitAt, names)}에 닿으면 익절</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ───────────────────────── ⑤ 한눈에 보기 ─────────────────────────
+
+function SummaryCard({ s }: { s: Strategy }) {
+  const e = explainStrategy(s);
+  return (
+    <section className="card summary">
+      <div className="step-head">
+        <span className="step-dot">5</span>
+        <h3>한눈에 보기</h3>
+        <StrategyHelp strategy={s} label="자세한 전략 설명" />
+        <span className="muted small">← 눌러서 자세한 설명</span>
+      </div>
+      <p className="guide-headline">{e.headline}</p>
+      <ol className="flow small">
+        {e.flow.map((f, i) => (
+          <li key={i}>{f}</li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
