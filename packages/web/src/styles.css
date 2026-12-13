@@ -1402,3 +1402,17 @@ body.dnd-active * {
     left: 10px;
   }
 }
+
+/* 묶음 추가 버튼 (AND / OR / NOT) */
+.blk-foot {
+  flex-wrap: wrap;
+}
+.add-group.and {
+  color: var(--accent);
+}
+.add-group.or {
+  color: #c084fc;
+}
+.add-group.not {
+  color: var(--warn);
+}

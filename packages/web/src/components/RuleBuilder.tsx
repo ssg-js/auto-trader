@@ -77,6 +77,12 @@ function cloneWithNewIds(n: RuleNode): RuleNode {
   }
 }
 
+const GROUP_KINDS = [
+  { label: 'AND', cls: 'and', hint: '안에 넣은 조건이 모두 맞아야 참', make: () => newGroup('AND', [newCondition()]) },
+  { label: 'OR', cls: 'or', hint: '안에 넣은 조건 중 하나라도 맞으면 참', make: () => newGroup('OR', [newCondition()]) },
+  { label: 'NOT', cls: 'not', hint: '안에 넣은 조건이 맞지 않을 때 참 (결과 뒤집기)', make: () => ({ ...newGroup('AND', [newCondition()]), negate: true }) },
+] as const;
+
 const traceClass = (t?: { result: boolean }) => (t ? (t.result ? 'pass' : 'fail') : '');
 
 function GroupBlock({
@@ -168,9 +174,12 @@ function GroupBlock({
           <button className="btn ghost sm" onClick={() => add(newPattern())}>
             + 캔들 패턴
           </button>
-          <button className="btn ghost sm" onClick={() => add(newGroup(node.op === 'AND' ? 'OR' : 'AND', [newCondition()]))}>
-            + 그룹
-          </button>
+          {/* 묶음(그룹) 블록: 종류를 골라서 바로 만든다. 안에 조건 1개가 들어간 채로 생기고, 다른 블록을 끌어 넣을 수 있다 */}
+          {GROUP_KINDS.map((g) => (
+            <button key={g.label} className={`btn ghost sm add-group ${g.cls}`} title={g.hint} onClick={() => add(g.make())}>
+              + {g.label} 묶음
+            </button>
+          ))}
           {!inSequence && (
             <button className="btn ghost sm" onClick={() => add(newSequence())} title="1단계 → 다음 캔들부터 2단계 → … 순서대로 기다림">
               + 단계(순서)
