@@ -5,6 +5,7 @@ import { api } from '../api';
 import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts';
 import { TradesTable } from '../components/Results';
 import { RuleBuilder } from '../components/RuleBuilder';
+import { Help, StrategyHelp } from '../components/Help';
 import { fmt, useAsync, useServerEvents } from '../hooks';
 
 export function BotDetailPage() {
@@ -103,6 +104,7 @@ export function BotDetailPage() {
         <div>
           <h1>
             <span className={`status-dot ${bot.status}`} /> {bot.name} <span className={`mode-pill ${bot.mode}`}>{bot.mode === 'live' ? 'LIVE' : 'PAPER'}</span>
+            <StrategyHelp strategy={bot.strategy} label="이 봇의 전략 설명" />
           </h1>
           <p className="muted small">
             {multi ? `${describeUniverse(bot.strategy)} · 감시 ${bot.symbols?.length ?? '—'}개` : bot.strategy.symbol} · {bot.strategy.timeframe} ·{' '}
@@ -225,7 +227,7 @@ export function BotDetailPage() {
 
         <section className="card">
           <h3>
-            감시 목록 <span className="muted small">단계 블록이 진행 중인 종목</span>
+            감시 목록 <Help topic="watchList" /> <span className="muted small">단계 블록이 진행 중인 종목</span>
           </h3>
           {watchList.length === 0 ? (
             <div className="empty">{bot.status === 'running' ? '지켜볼 자리가 생긴 종목이 아직 없습니다' : '봇이 실행 중일 때 표시됩니다'}</div>
@@ -254,6 +256,7 @@ export function BotDetailPage() {
       <section className="card">
         <div className="chart-head">
           <h3>차트</h3>
+          <Help topic="chartLegend" />
           {multi && bot.symbols && (
             <select value={sym} onChange={(e) => setPicked(e.target.value)}>
               {bot.symbols.map((s) => (

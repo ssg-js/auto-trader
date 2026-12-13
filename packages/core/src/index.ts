@@ -6,3 +6,4 @@ export * from './metrics';
 export * from './builders';
 export * from './describe';
 export * from './synthetic';
+export * from './explain';

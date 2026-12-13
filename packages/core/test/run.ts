@@ -13,6 +13,7 @@ import {
   matchPattern,
   rossCameronRsiTemplates,
   runPortfolioBacktest,
+  explainStrategy,
   price,
   rsi,
   runBacktest,
@@ -233,6 +234,19 @@ test('여러 종목: 시작 시각이 달라도 타임라인 병합', () => {
   const r = runPortfolioBacktest(s, { AUSDT: a, BUSDT: b });
   assert.equal(r.equity.length, 500);
   close(r.metrics.finalEquity, r.config.initialCapital + r.trades.reduce((x, t) => x + t.pnl, 0), 1e-4);
+});
+
+test('전략 설명: 블록 구조를 그대로 풀어씀', () => {
+  for (const s of strategyTemplates()) {
+    const e = explainStrategy(s);
+    assert.ok(e.headline && e.entry.length > 0 && e.flow.length >= 3, s.name);
+  }
+  const [long] = rossCameronRsiTemplates();
+  const e = explainStrategy(long);
+  assert.equal(e.entry.filter((l) => l.kind === 'step').length, 3);
+  assert.ok(e.exit.some((l) => l.text.includes('최근 2봉 중 가장 낮은 저가')));
+  assert.ok(e.example?.includes('목표가 106'));
+  assert.ok(long.guide && long.guide.includes('두 번째 바닥'));
 });
 
 let failed = 0;

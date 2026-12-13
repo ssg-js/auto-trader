@@ -186,6 +186,8 @@ export interface Strategy {
   id: string;
   name: string;
   description?: string;
+  /** 처음 보는 사람을 위한 해설 (전략의 아이디어, 왜 이렇게 하는지). 빈 줄로 문단 구분 */
+  guide?: string;
   /** 단일 종목 모드의 종목 (e.g. BTCUSDT) */
   symbol: string;
   /** 없으면 single (symbol 사용) */

@@ -1,0 +1,330 @@
+import { INDICATORS } from './indicators';
+import { PATTERN_LABEL } from './describe';
+import {
+  isMultiSymbol,
+  maxPositionsOf,
+  universeMode,
+  type Comparator,
+  type GroupNode,
+  type Operand,
+  type RuleNode,
+  type Strategy,
+} from './types';
+
+/**
+ * 전략 JSON 을 처음 보는 사람도 읽을 수 있는 문장으로 풀어준다.
+ * 어떤 전략이든(템플릿이든 직접 만든 것이든) 블록 구조 그대로 설명하므로, 설명과 실제 동작이 어긋나지 않는다.
+ */
+
+export interface ExplainLine {
+  text: string;
+  depth: number;
+  kind: 'group' | 'step' | 'cond' | 'pattern' | 'note';
+  /** 보충 설명 (작게 표시) */
+  hint?: string;
+}
+
+export interface StrategyExplanation {
+  /** 한 줄 요약 */
+  headline: string;
+  /** 기본 정보 표 */
+  facts: { label: string; value: string }[];
+  /** 진입 조건 트리 */
+  entry: ExplainLine[];
+  /** 청산 방법 (먼저 오는 것으로 청산) */
+  exit: ExplainLine[];
+  /** 거래 하나가 처음부터 끝까지 어떻게 진행되는지 */
+  flow: string[];
+  /** 숫자로 보는 손절·목표 예시 */
+  example?: string;
+  /** 쓰인 지표가 무엇인지 한 줄씩 */
+  indicatorNotes: string[];
+  cautions: string[];
+}
+
+const PRICE = { open: '시가', high: '고가', low: '저가', close: '종가', volume: '거래량' } as const;
+const POS = { pnlPct: '보유 수익률(%)', barsHeld: '보유한 봉 수', drawdownFromPeakPct: '최고점 대비 하락폭(%)' } as const;
+
+const OUTPUT_NAME: Record<string, string> = {
+  upper: '상단',
+  middle: '중심선',
+  lower: '하단',
+  macd: 'MACD선',
+  signal: '시그널선',
+  histogram: '히스토그램',
+  k: '%K',
+  d: '%D',
+};
+
+const ago = (offset?: number) => (offset ? `${offset}봉 전 ` : '');
+
+export function operandText(op: Operand): string {
+  switch (op.kind) {
+    case 'value':
+      return op.value.toLocaleString('en-US');
+    case 'price':
+      return `${ago(op.offset)}${PRICE[op.field]}`;
+    case 'position':
+      return POS[op.field];
+    case 'indicator': {
+      const r = op.indicator;
+      const p = (k: string) => r.params[k] ?? INDICATORS[r.type].params.find((d) => d.key === k)?.default;
+      const src = r.source && r.source !== 'close' ? `(${PRICE[r.source]} 기준)` : '';
+      let t: string;
+      switch (r.type) {
+        case 'SMA':
+          t = `${p('period')}봉 단순이동평균${src}`;
+          break;
+        case 'EMA':
+          t = `${p('period')}봉 지수이동평균(EMA)${src}`;
+          break;
+        case 'RSI':
+          t = `RSI(${p('period')})`;
+          break;
+        case 'MACD':
+          t = `MACD ${OUTPUT_NAME[r.output ?? 'macd']}(${p('fast')},${p('slow')},${p('signal')})`;
+          break;
+        case 'BB':
+          t = `볼린저 밴드 ${OUTPUT_NAME[r.output ?? 'middle']}(${p('period')}봉, ${p('stdDev')}σ)`;
+          break;
+        case 'ATR':
+          t = `ATR(${p('period')})`;
+          break;
+        case 'STOCH':
+          t = `스토캐스틱 ${OUTPUT_NAME[r.output ?? 'k']}(${p('kPeriod')},${p('kSmooth')},${p('dPeriod')})`;
+          break;
+        case 'HIGHEST':
+          t = `최근 ${p('period')}봉 중 가장 높은 ${PRICE[r.source ?? 'high']}`;
+          break;
+        case 'LOWEST':
+          t = `최근 ${p('period')}봉 중 가장 낮은 ${PRICE[r.source ?? 'low']}`;
+          break;
+        case 'VOLUME_SMA':
+          t = `${p('period')}봉 평균 거래량`;
+          break;
+      }
+      return `${ago(op.offset)}${t}`;
+    }
+  }
+}
+
+const CMP_TEXT: Record<Comparator, (l: string, r: string) => string> = {
+  '>': (l, r) => `${l} 값이 ${r}보다 큼`,
+  '>=': (l, r) => `${l} 값이 ${r} 이상`,
+  '<': (l, r) => `${l} 값이 ${r}보다 작음`,
+  '<=': (l, r) => `${l} 값이 ${r} 이하`,
+  crossesAbove: (l, r) => `${l} 값이 ${r} 위로 올라섬`,
+  crossesBelow: (l, r) => `${l} 값이 ${r} 아래로 내려감`,
+};
+
+const CMP_HINT: Partial<Record<Comparator, string>> = {
+  crossesAbove: '직전 봉에는 아래(또는 같음)였다가 이번 봉에서 위로 — 뚫고 올라가는 "그 순간"에만 참',
+  crossesBelow: '직전 봉에는 위(또는 같음)였다가 이번 봉에서 아래로 — 뚫고 내려가는 "그 순간"에만 참',
+};
+
+const PATTERN_HINT: Record<string, string> = {
+  bullish: '종가가 시가보다 높은 캔들',
+  bearish: '종가가 시가보다 낮은 캔들',
+  bullishEngulfing: '음봉 바로 다음에, 그 음봉의 몸통을 통째로 덮는 양봉 — 내리던 힘을 사는 쪽이 한 번에 뒤집었다는 뜻',
+  bearishEngulfing: '양봉 바로 다음에, 그 양봉의 몸통을 통째로 덮는 음봉 — 오르던 힘을 파는 쪽이 한 번에 뒤집었다는 뜻',
+  consecutiveBullish: '이번 봉까지 포함해 양봉이 연달아 나옴',
+  consecutiveBearish: '이번 봉까지 포함해 음봉이 연달아 나옴',
+};
+
+/** 지표 자체를 처음 보는 사람용 한 줄 설명 */
+const INDICATOR_HINT: Partial<Record<string, string>> = {
+  RSI: 'RSI: 최근 상승·하락의 세기를 0~100 으로 표시. 보통 30 아래는 "많이 팔림", 70 위는 "많이 오름"',
+  BB: '볼린저 밴드: 평균선 위아래로 평소 움직이는 폭을 그린 띠. 가격은 대부분 띠 안에 있고, 밖으로 나가면 평소보다 과하게 움직인 것',
+  EMA: '이동평균: 최근 n개 봉의 평균 가격. 가격이 평균선 위면 상승 흐름, 아래면 하락 흐름으로 봄',
+  SMA: '이동평균: 최근 n개 봉의 평균 가격. 가격이 평균선 위면 상승 흐름, 아래면 하락 흐름으로 봄',
+  MACD: 'MACD: 단기·장기 이동평균의 차이. 시그널선을 위로 뚫으면 상승 전환 신호로 봄',
+  STOCH: '스토캐스틱: 최근 n봉 고가~저가 범위에서 현재 종가 위치(0~100)',
+  ATR: 'ATR: 봉 하나가 평균적으로 움직이는 폭(변동성)',
+};
+
+function indicatorHints(n: RuleNode, out: Set<string>) {
+  if (n.type === 'group') n.children.forEach((c) => indicatorHints(c, out));
+  else if (n.type === 'sequence') n.steps.forEach((s) => indicatorHints(s.rule, out));
+  else if (n.type === 'condition')
+    for (const op of [n.left, n.right]) if (op.kind === 'indicator' && INDICATOR_HINT[op.indicator.type]) out.add(INDICATOR_HINT[op.indicator.type]!);
+}
+
+function explainNode(n: RuleNode, depth: number, out: ExplainLine[]): void {
+  if (n.disabled) return;
+  switch (n.type) {
+    case 'condition':
+      out.push({ kind: 'cond', depth, text: CMP_TEXT[n.comparator](operandText(n.left), operandText(n.right)), hint: CMP_HINT[n.comparator] });
+      return;
+    case 'pattern': {
+      const when = ago(n.offset);
+      const text =
+        n.pattern === 'consecutiveBullish' || n.pattern === 'consecutiveBearish'
+          ? `${when}${n.pattern === 'consecutiveBullish' ? '양봉' : '음봉'}이 ${n.count ?? 3}개 연속으로 나옴`
+          : n.pattern === 'bullish' || n.pattern === 'bearish'
+            ? `${when}${PATTERN_LABEL[n.pattern]}이 나옴`
+            : `${when}${PATTERN_LABEL[n.pattern]} 캔들이 나옴`;
+      out.push({ kind: 'pattern', depth, text, hint: PATTERN_HINT[n.pattern] });
+      return;
+    }
+    case 'group':
+      return explainGroup(n, depth, out);
+    case 'sequence': {
+      const steps = n.steps.filter((s) => !s.rule.disabled);
+      out.push({
+        kind: 'note',
+        depth,
+        text: `아래 ${steps.length}단계를 순서대로 기다립니다`,
+        hint:
+          '한 단계가 충족된 "다음 캔들부터" 다음 단계를 확인합니다. 마지막 단계가 충족되는 봉에서 신호가 납니다.' +
+          ((n.restartOnFirst ?? true) ? ' 기다리는 도중 1단계 상황이 다시 나오면 1단계부터 새로 셉니다.' : ''),
+      });
+      steps.forEach((st, i) => {
+        const when = i === 0 ? '' : st.withinBars ? ` — ${i}단계 다음 캔들부터 ${st.withinBars}봉 안에 (넘기면 처음부터)` : ` — ${i}단계 다음 캔들부터 (기한 없음)`;
+        out.push({ kind: 'step', depth, text: `${i + 1}단계${st.label ? ` · ${st.label}` : ''}${when}` });
+        explainGroup(st.rule, depth + 1, out, true);
+      });
+      return;
+    }
+  }
+}
+
+function explainGroup(g: GroupNode, depth: number, out: ExplainLine[], inline = false): void {
+  const kids = g.children.filter((c) => !c.disabled);
+  if (!kids.length) {
+    out.push({ kind: 'note', depth, text: '(조건 없음 — 이 부분은 절대 참이 되지 않음)' });
+    return;
+  }
+  // 조건이 하나뿐이고 뒤집기가 없으면 머리말 없이 바로
+  if (kids.length === 1 && !g.negate) return explainNode(kids[0], depth, out);
+  const head = g.negate
+    ? `아래가 ${g.op === 'AND' ? '모두 맞는' : '하나라도 맞는'} 상황이 "아닐 때"`
+    : g.op === 'AND'
+      ? '아래를 모두 만족'
+      : '아래 중 하나 이상 만족';
+  out.push({ kind: 'group', depth, text: head });
+  const d = inline ? depth : depth + 1;
+  kids.forEach((c) => explainNode(c, inline ? d + 1 : d, out));
+}
+
+function universeText(s: Strategy): string {
+  const u = s.universe;
+  switch (universeMode(s)) {
+    case 'single':
+      return s.symbol;
+    case 'list':
+      return `${(u?.symbols ?? []).join(', ')} (${(u?.symbols ?? []).length}개)`;
+    case 'all': {
+      const vol = u?.minQuoteVolume24h ? `, 24시간 거래대금 ${u.minQuoteVolume24h.toLocaleString('en-US')} 이상` : '';
+      return `${u?.quote ?? 'USDT'} 마켓 전체 중 거래대금 상위 ${u?.maxSymbols ?? 100}개${vol}`;
+    }
+  }
+}
+
+const TF_TEXT: Record<string, string> = {
+  '1m': '1분',
+  '3m': '3분',
+  '5m': '5분',
+  '15m': '15분',
+  '30m': '30분',
+  '1h': '1시간',
+  '2h': '2시간',
+  '4h': '4시간',
+  '6h': '6시간',
+  '12h': '12시간',
+  '1d': '일',
+};
+
+export function explainStrategy(s: Strategy): StrategyExplanation {
+  const long = s.side !== 'short';
+  const tf = `${TF_TEXT[s.timeframe] ?? s.timeframe}봉`;
+  const multi = isMultiSymbol(s);
+  const sizing = s.entry.sizing.type === 'percentOfEquity' ? `총 자산의 ${s.entry.sizing.value}%` : `${s.entry.sizing.value.toLocaleString('en-US')} USDT 고정`;
+  const ex = s.exit;
+
+  const entry: ExplainLine[] = [];
+  explainGroup(s.entry.rule, 0, entry);
+  const hints = new Set<string>();
+  indicatorHints(s.entry.rule, hints);
+  indicatorHints(s.exit.rule, hints);
+
+  // ── 청산 ──
+  const exit: ExplainLine[] = [];
+  if (ex.stopLossAt)
+    exit.push({
+      kind: 'cond',
+      depth: 0,
+      text: `손절: 진입 신호가 난 봉에서 잰 "${operandText(ex.stopLossAt)}" 가격에 닿으면`,
+      hint: `손절가는 진입하는 순간 고정됩니다. 그 가격이 이미 ${long ? '현재가보다 위' : '현재가보다 아래'}라면(이미 뚫림) 진입하지 않습니다.`,
+    });
+  else if (ex.stopLossPct)
+    exit.push({ kind: 'cond', depth: 0, text: `손절: 진입가보다 ${ex.stopLossPct}% ${long ? '내려가면' : '올라가면'}` });
+  if (ex.takeProfitRR)
+    exit.push({
+      kind: 'cond',
+      depth: 0,
+      text: `익절: 손절 폭의 ${ex.takeProfitRR}배만큼 ${long ? '오르면' : '내리면'} (손익비 1:${ex.takeProfitRR})`,
+      hint: `목표가 = 진입가 ${long ? '+' : '−'} (진입가와 손절가의 거리) × ${ex.takeProfitRR}`,
+    });
+  else if (ex.takeProfitPct) exit.push({ kind: 'cond', depth: 0, text: `익절: 진입가보다 ${ex.takeProfitPct}% ${long ? '오르면' : '내리면'}` });
+  if (ex.trailingStopPct)
+    exit.push({
+      kind: 'cond',
+      depth: 0,
+      text: `트레일링 스탑: 보유 중 가장 ${long ? '높았던' : '낮았던'} 가격에서 ${ex.trailingStopPct}% ${long ? '내려오면' : '올라오면'}`,
+      hint: '수익이 나는 동안 손절선이 따라 올라가서, 번 것을 일부 지켜줍니다',
+    });
+  if (ex.rule.children.some((c) => !c.disabled)) {
+    exit.push({ kind: 'group', depth: 0, text: '지표 규칙: 봉이 마감될 때 아래가 참이면' });
+    const rule: ExplainLine[] = [];
+    explainGroup(ex.rule, 1, rule);
+    exit.push(...rule);
+  }
+
+  // ── 흐름 ──
+  const flow: string[] = [];
+  flow.push(`${tf}이 하나 끝날 때마다 ${multi ? '대상 종목 각각의' : s.symbol} 차트를 확인합니다. 봉이 진행 중일 때는 진입 판단을 하지 않습니다 (중간의 흔들림에 속지 않기 위해).`);
+  flow.push(`진입 조건이 참이 되면 그 봉이 끝난 가격(= 다음 봉 시작 가격)으로 ${long ? '매수(롱)' : '공매도(숏)'}합니다. 진입 금액은 ${sizing}입니다.`);
+  if (multi)
+    flow.push(
+      `동시에 최대 ${maxPositionsOf(s)}종목까지 보유합니다. 같은 순간 여러 종목에서 신호가 나면 ${
+        universeMode(s) === 'all' ? '거래대금이 큰 종목' : '목록 앞쪽 종목'
+      }부터 빈자리만큼 들어갑니다.`,
+    );
+  if (exit.length) flow.push('보유하는 동안 아래 "청산" 중 가장 먼저 일어나는 것으로 포지션을 정리합니다. 손절·익절은 봉이 끝나길 기다리지 않고 가격이 닿는 즉시 실행됩니다.');
+  flow.push('청산 후 다시 처음부터 진입 조건을 기다립니다.');
+
+  // ── 숫자 예시 ──
+  let example: string | undefined;
+  if (ex.takeProfitRR && (ex.stopLossAt || ex.stopLossPct)) {
+    const entryP = 100;
+    const stop = long ? 98 : 102;
+    const take = entryP + (long ? 1 : -1) * 2 * ex.takeProfitRR;
+    example = `예) ${long ? '롱' : '숏'} 진입가 100, 손절가 ${stop}라면 → 손절 폭 2 → 목표가 ${take}. 지면 -2%, 이기면 +${(2 * ex.takeProfitRR).toFixed(0)}% (수수료 제외). 그래서 ${Math.ceil(100 / (1 + ex.takeProfitRR))}% 정도만 이겨도 본전이 됩니다.`;
+  }
+
+  const cautions: string[] = [];
+  if (!long) cautions.push('숏 전략은 지금은 백테스트·모의투자에서만 실행됩니다 (실전은 선물 지원 후).');
+  if (!ex.stopLossPct && !ex.stopLossAt && !ex.trailingStopPct) cautions.push('손절이 없습니다. 실전 모드에서는 실행할 수 없습니다.');
+  cautions.push('과거 차트에서 잘 맞았다고 앞으로도 맞는다는 보장은 없습니다. 백테스트 → 모의투자로 충분히 확인한 뒤 실전에 쓰세요.');
+
+  const facts = [
+    { label: '대상 종목', value: universeText(s) },
+    { label: '봉 주기', value: tf },
+    { label: '방향', value: long ? '롱 — 가격이 오르면 수익' : '숏 — 가격이 내리면 수익' },
+    { label: '1회 진입 금액', value: sizing },
+    ...(multi ? [{ label: '동시 보유', value: `최대 ${maxPositionsOf(s)}종목` }] : []),
+  ];
+
+  const exitNames = [
+    ex.stopLossAt || ex.stopLossPct ? '손절' : '',
+    ex.takeProfitRR || ex.takeProfitPct ? '익절' : '',
+    ex.trailingStopPct ? '트레일링 스탑' : '',
+    ex.rule.children.some((c) => !c.disabled) ? '지표 규칙' : '',
+  ].filter(Boolean);
+  const where = multi ? `여러 종목의 ${tf}에서` : `${s.symbol} ${tf}에서`;
+  const headline = `${where} 진입 조건이 맞으면 ${long ? '롱(매수)' : '숏(공매도)'}으로 들어가고, ${
+    exitNames.length ? `${exitNames.join(' · ')} 중 먼저 오는 것으로 정리합니다.` : '청산 조건이 아직 없습니다.'
+  }`;
+
+  return { headline, facts, entry, exit, flow, example, indicatorNotes: [...hints], cautions };
+}

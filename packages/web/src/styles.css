@@ -1095,3 +1095,227 @@ textarea.json {
   top: 0;
   background: var(--panel);
 }
+
+/* ───── 도움말 ───── */
+.qbtn {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--muted);
+  font: 700 11px/1 inherit;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  vertical-align: middle;
+}
+.qbtn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.section-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: -6px;
+}
+.create-bot .section-label {
+  margin-bottom: 10px;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(2px);
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  width: min(560px, 100%);
+  max-height: min(84vh, 900px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+.modal.wide {
+  width: min(760px, 100%);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.modal-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.modal-body {
+  padding: 14px 18px 20px;
+  overflow-y: auto;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.modal-body p {
+  margin: 0 0 10px;
+}
+@media (max-width: 760px) {
+  .modal-backdrop {
+    place-items: end stretch;
+    padding: 0;
+  }
+  .modal,
+  .modal.wide {
+    width: 100%;
+    max-height: 88vh;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+.help-li {
+  position: relative;
+  padding-left: 14px;
+  margin: 0 0 6px;
+}
+.help-li::before {
+  content: '•';
+  position: absolute;
+  left: 2px;
+  color: var(--accent);
+}
+.help-li.warn::before {
+  color: var(--warn);
+}
+.help-example {
+  background: rgba(122, 162, 255, 0.08);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 6px 0 10px;
+  font-size: 13px;
+}
+.guide section {
+  margin-top: 18px;
+}
+.guide h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.guide-headline {
+  font-size: 15px;
+  font-weight: 600;
+}
+.guide .table.kv td {
+  padding: 6px 8px;
+}
+.guide-step {
+  background: var(--panel-2);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.flow {
+  margin: 0;
+  padding-left: 20px;
+}
+.flow li {
+  margin-bottom: 6px;
+}
+.ex-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ex-line {
+  border-left: 2px solid var(--line-2);
+  padding: 2px 0 2px 10px;
+}
+.ex-line .ex-text {
+  margin-left: 10px;
+}
+.ex-line.k-step .ex-text {
+  font-weight: 700;
+  color: var(--warn);
+}
+.ex-line.k-group .ex-text,
+.ex-line.k-note .ex-text {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.ex-line.k-pattern .ex-text {
+  color: #d8b4fe;
+}
+.ex-hint {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.guide-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.guide-topic {
+  width: 100%;
+  margin-top: 8px;
+  background: var(--panel-2);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.page-head.sticky .title-row {
+  flex: 1 1 280px;
+}
+.page-head.sticky .title-input {
+  flex: 1;
+  min-width: 0;
+}
+.autosize {
+  display: inline-grid;
+  min-width: 0;
+  max-width: calc(100% - 30px);
+}
+.autosize::after,
+.autosize > input {
+  grid-area: 1 / 1;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+}
+.autosize::after {
+  content: attr(data-value) ' ';
+  visibility: hidden;
+  white-space: pre;
+  overflow: hidden;
+}
+.page-head.sticky .autosize > .title-input {
+  min-width: 0;
+  width: 100%;
+}

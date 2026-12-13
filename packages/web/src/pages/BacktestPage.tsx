@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { describeUniverse, isMultiSymbol, type BacktestResult, type Candle } from '@auto-trader/core';
 import { api } from '../api';
 import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts';
+import { Help, StrategyHelp } from '../components/Help';
 import { MetricsGrid, SymbolTable, TradesTable } from '../components/Results';
 import { fmt, useAsync } from '../hooks';
 
@@ -75,7 +76,7 @@ export function BacktestPage() {
       <header className="page-head">
         <div>
           <h1>
-            백테스트 <span className="mode-pill paper">TEST</span>
+            백테스트 <span className="mode-pill paper">TEST</span> <Help topic="backtest" />
           </h1>
           <p className="muted">과거 실제 시세에 전략을 돌려 봅니다. 신호는 봉 마감에 판단하고 다음 봉 시가에 체결 (미래 데이터 참조 없음).</p>
         </div>
@@ -84,7 +85,9 @@ export function BacktestPage() {
       <section className="card">
         <div className="form-grid bt-form">
           <label className="span2">
-            전략
+            <span className="lbl">
+              전략 <StrategyHelp strategy={strategy} label="선택한 전략 설명" />
+            </span>
             <select value={strategyId} onChange={(e) => setParams({ strategy: e.target.value })}>
               {strategies?.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -151,13 +154,16 @@ export function BacktestPage() {
 
       {res && (
         <>
+          <div className="section-label">
+            결과 요약 <Help topic="metrics" />
+          </div>
           <MetricsGrid m={res.result.metrics} />
           {multi && (
             <section className="card">
               <h3>
                 종목별 결과{' '}
                 <span className="muted small">
-                  {res.result.symbols.length}개 종목 · 동시 보유 최대 {res.result.maxPositions}
+                  {res.result.symbols.length}개 종목 · 동시 보유 최대 {res.result.maxPositions} <Help topic="maxPositions" />
                   {res.result.missedBySlots > 0 && ` · 한도 때문에 놓친 신호 ${res.result.missedBySlots}회`}
                   {res.failed.length > 0 && ` · 데이터 없음 ${res.failed.length}개`}
                 </span>
@@ -171,6 +177,7 @@ export function BacktestPage() {
                 <h3>{multi ? chart.symbol : '가격 · 매매 시점'}</h3>
                 <span className="muted small">{chart.candles.length.toLocaleString()} 봉</span>
                 {multi && <span className="muted small">— 위 표에서 종목을 누르면 차트가 바뀝니다</span>}
+                <Help topic="chartLegend" />
               </div>
               <PriceChart candles={chart.candles} markers={forChart.markers} overlays={overlays} stages={forChart.stages} levels={forChart.levels} />
               {forChart.stages.length > 0 && (

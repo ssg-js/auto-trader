@@ -1,6 +1,7 @@
 import { describeRule, describeUniverse, uid, type Strategy } from '@auto-trader/core';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { StrategyHelp } from '../components/Help';
 import { useAsync, useMeta } from '../hooks';
 
 export function StrategiesPage() {
@@ -32,9 +33,12 @@ export function StrategiesPage() {
         {data?.map((s) => (
           <div className="card strategy-card" key={s.id}>
             <div className="card-top">
-              <Link to={`/strategies/${s.id}`} className="card-title">
-                {s.name}
-              </Link>
+              <span className="title-row">
+                <Link to={`/strategies/${s.id}`} className="card-title">
+                  {s.name}
+                </Link>
+                <StrategyHelp strategy={s} />
+              </span>
               <span className="pill">
                 {describeUniverse(s)} · {s.timeframe} · {s.side === 'short' ? '숏' : '롱'}
               </span>
@@ -85,7 +89,10 @@ export function StrategiesPage() {
           <div className="cards">
             {meta.templates.map((t) => (
               <div className="card template" key={t.name}>
-                <div className="card-title">{t.name}</div>
+                <div className="title-row">
+                  <div className="card-title">{t.name}</div>
+                  <StrategyHelp strategy={t} />
+                </div>
                 <p className="muted small">{t.description}</p>
                 <button className="btn sm" onClick={() => fromTemplate(t)}>
                   이 템플릿으로 만들기

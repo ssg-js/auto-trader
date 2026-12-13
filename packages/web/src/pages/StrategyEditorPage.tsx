@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { describeOperand, describeRule, ind, newStrategy, TIMEFRAMES, validateStrategy, type Strategy, type Timeframe } from '@auto-trader/core';
 import { api } from '../api';
+import { Help, StrategyHelp } from '../components/Help';
 import { OperandEditor, RuleBuilder } from '../components/RuleBuilder';
 
 const POPULAR = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT'];
@@ -46,7 +47,13 @@ export function StrategyEditorPage() {
   return (
     <div className="page editor">
       <header className="page-head sticky">
-        <input className="title-input" value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="전략 이름" />
+        <div className="title-row">
+          {/* 입력 칸이 글자 길이만큼만 커지도록 (도움말 ? 가 이름 바로 옆에 붙게) */}
+          <span className="autosize" data-value={s.name || '전략 이름'}>
+            <input className="title-input" size={1} value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="전략 이름" />
+          </span>
+          <StrategyHelp strategy={s} />
+        </div>
         <div className="head-actions">
           <button className="btn ghost sm" onClick={() => setShowJson(!showJson)}>
             {showJson ? '블록' : 'JSON'}
@@ -77,7 +84,9 @@ export function StrategyEditorPage() {
             <h3>기본 설정</h3>
             <div className="form-grid">
               <label>
-                봉 주기
+                <span className="lbl">
+                  봉 주기 <Help topic="timeframe" />
+                </span>
                 <select value={s.timeframe} onChange={(e) => set({ timeframe: e.target.value as Timeframe })}>
                   {TIMEFRAMES.map((t) => (
                     <option key={t}>{t}</option>
@@ -85,7 +94,9 @@ export function StrategyEditorPage() {
                 </select>
               </label>
               <label>
-                방향
+                <span className="lbl">
+                  방향 <Help topic="side" />
+                </span>
                 <select value={s.side} onChange={(e) => set({ side: e.target.value as Strategy['side'] })}>
                   <option value="long">롱 (오르면 수익)</option>
                   <option value="short">숏 (내리면 수익 · 모의 전용)</option>
@@ -104,12 +115,15 @@ export function StrategyEditorPage() {
             <div className="step-head">
               <span className="step-dot up">1</span>
               <h3>{long ? '매수(롱 진입) 조건' : '숏 진입 조건'}</h3>
+              <Help topic="entryRule" />
               <span className="muted small">봉이 마감될 때 아래 블록이 참이면 그 봉 종가(= 다음 봉 시가)에 진입</span>
             </div>
             <RuleBuilder node={s.entry.rule} onChange={(rule) => set({ entry: { ...s.entry, rule } })} />
             <div className="form-grid sizing">
               <label>
-                진입 금액 방식
+                <span className="lbl">
+                  진입 금액 방식 <Help topic="sizing" />
+                </span>
                 <select
                   value={s.entry.sizing.type}
                   onChange={(e) =>
@@ -140,12 +154,15 @@ export function StrategyEditorPage() {
             <div className="step-head">
               <span className="step-dot down">2</span>
               <h3>{long ? '매도(청산) 조건' : '숏 청산 조건'}</h3>
+              <Help topic="exitRule" />
               <span className="muted small">보유 중일 때 — 지표 규칙 또는 가격 기반 익절/손절 중 먼저 충족되는 것</span>
             </div>
             <RuleBuilder node={s.exit.rule} allowPosition onChange={(rule) => set({ exit: { ...s.exit, rule } })} />
             <div className="form-grid risk">
               <label>
-                <span className="down">손절 방식</span>
+                <span className="lbl down">
+                  손절 방식 <Help topic="stopLoss" />
+                </span>
                 <select
                   value={s.exit.stopLossAt ? 'level' : 'pct'}
                   onChange={(e) =>
@@ -171,7 +188,9 @@ export function StrategyEditorPage() {
                 <NumField label="손절 %" cls="down" value={s.exit.stopLossPct} onChange={(v) => set({ exit: { ...s.exit, stopLossPct: v } })} />
               )}
               <label>
-                <span className="up">익절 방식</span>
+                <span className="lbl up">
+                  익절 방식 <Help topic="takeProfit" />
+                </span>
                 <select
                   value={s.exit.takeProfitRR ? 'rr' : 'pct'}
                   onChange={(e) =>
@@ -193,7 +212,7 @@ export function StrategyEditorPage() {
               ) : (
                 <NumField label="익절 %" cls="up" value={s.exit.takeProfitPct} onChange={(v) => set({ exit: { ...s.exit, takeProfitPct: v } })} />
               )}
-              <NumField label="트레일링 스탑 %" cls="down" value={s.exit.trailingStopPct} onChange={(v) => set({ exit: { ...s.exit, trailingStopPct: v } })} />
+              <NumField label="트레일링 스탑 %" cls="down" help="trailing" value={s.exit.trailingStopPct} onChange={(v) => set({ exit: { ...s.exit, trailingStopPct: v } })} />
             </div>
           </section>
 
@@ -244,7 +263,9 @@ function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => 
 
   return (
     <section className="card">
-      <h3>대상 종목</h3>
+      <h3>
+        대상 종목 <Help topic="universe" />
+      </h3>
       <div className="mode-switch three">
         {UNIVERSE_MODES.map(([m, label, desc]) => (
           <button key={m} className={mode === m ? 'on paper' : ''} onClick={() => changeMode(m)}>
@@ -310,7 +331,9 @@ function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => 
         )}
         {mode !== 'single' && (
           <label>
-            동시 보유 최대 종목 수
+            <span className="lbl">
+              동시 보유 최대 종목 수 <Help topic="maxPositions" />
+            </span>
             <input type="number" min={1} value={s.maxPositions ?? 3} onChange={(e) => set({ maxPositions: Math.max(1, Number(e.target.value)) })} />
           </label>
         )}
@@ -354,10 +377,24 @@ function UniverseCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => 
   );
 }
 
-function NumField({ label, cls, value, onChange }: { label: string; cls?: string; value?: number; onChange: (v: number | undefined) => void }) {
+function NumField({
+  label,
+  cls,
+  value,
+  onChange,
+  help,
+}: {
+  label: string;
+  cls?: string;
+  value?: number;
+  onChange: (v: number | undefined) => void;
+  help?: Parameters<typeof Help>[0]['topic'];
+}) {
   return (
     <label>
-      <span className={cls}>{label}</span>
+      <span className={`lbl ${cls ?? ''}`}>
+        {label} {help && <Help topic={help} />}
+      </span>
       <input
         type="number"
         step="0.1"

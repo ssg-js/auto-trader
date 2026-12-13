@@ -22,6 +22,7 @@ import {
   type SequenceNode,
 } from '@auto-trader/core';
 import { fmt } from '../hooks';
+import { Help } from './Help';
 
 /**
  * 플로우차트형 블록 빌더.
@@ -98,6 +99,7 @@ function GroupBlock({
         <span className="muted small">
           {node.negate ? '아래가 성립하지 않을 때' : node.op === 'AND' ? '모든 조건 충족' : '하나라도 충족'}
         </span>
+        {depth === 0 && <Help topic="groupBlock" />}
         <span className="spacer" />
         {t && <span className={`badge ${t.result ? 'ok' : 'no'}`}>{t.result ? 'TRUE' : 'FALSE'}</span>}
         {!ro && onRemove && <BlockMenu disabled={node.disabled} onToggle={() => set({ disabled: !node.disabled })} onRemove={onRemove} />}
@@ -153,6 +155,7 @@ function GroupBlock({
               + 단계(순서)
             </button>
           )}
+          {depth === 0 && <Help topic="conditionBlock" />}
         </div>
       )}
     </div>
@@ -191,6 +194,7 @@ function PatternBlock({
     <div className={`blk cond pattern ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
       <div className="cond-row">
         <span className="blk-tag">캔들</span>
+        <Help topic="patternBlock" />
         <select value={node.pattern} disabled={ro} onChange={(e) => set({ pattern: e.target.value as CandlePattern })}>
           {CANDLE_PATTERNS.map((p) => (
             <option key={p} value={p}>
@@ -242,6 +246,7 @@ function SequenceBlock({
     <div className={`blk sequence ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
       <div className="blk-head">
         <span className="blk-tag seq">단계</span>
+        <Help topic="sequenceBlock" />
         <span className="small">위에서부터 순서대로 — 각 단계는 이전 단계가 나온 <b>다음 캔들부터</b> 확인</span>
         <span className="spacer" />
         {t && (

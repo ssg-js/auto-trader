@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { describeUniverse, dirOf, isMultiSymbol, positionValue } from '@auto-trader/core';
 import { api, type Bot, type BotMode } from '../api';
+import { Help, StrategyHelp } from '../components/Help';
 import { fmt, useAsync, useMeta, useServerEvents } from '../hooks';
 
 export function BotsPage() {
@@ -64,6 +65,9 @@ export function BotsPage() {
       </header>
 
       <section className={`card create-bot ${mode}`}>
+        <div className="section-label">
+          실행 방식 <Help topic="modes" />
+        </div>
         <div className="mode-switch">
           <button className={mode === 'paper' ? 'on paper' : ''} onClick={() => setMode('paper')}>
             <b>모의투자</b>
@@ -77,7 +81,9 @@ export function BotsPage() {
 
         <div className="form-grid">
           <label className="span2">
-            전략
+            <span className="lbl">
+              전략 <StrategyHelp strategy={strategies?.find((x) => x.id === sid)} label="선택한 전략 설명" />
+            </span>
             <select value={sid} onChange={(e) => setStrategyId(e.target.value)}>
               {strategies?.map((s) => (
                 <option key={s.id} value={s.id}>
