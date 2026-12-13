@@ -1319,3 +1319,86 @@ textarea.json {
   min-width: 0;
   width: 100%;
 }
+
+/* ───── 블록 드래그 앤 드롭 ───── */
+.drag-handle {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: grab;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 15px;
+  line-height: 1;
+  touch-action: none; /* 터치로 끌 때 화면이 스크롤되지 않게 */
+  user-select: none;
+}
+.drag-handle:hover {
+  background: var(--line);
+  color: var(--text);
+}
+.drag-handle.static {
+  cursor: grabbing;
+  color: var(--accent);
+}
+body.dnd-active,
+body.dnd-active * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+/* 미리보기: 집은 블록이 들어갈 자리 */
+.dnd-placeholder > .blk,
+.step.dnd-placeholder {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  opacity: 0.55;
+  border-radius: 9px;
+}
+.dnd-placeholder > .joint {
+  opacity: 0.55;
+}
+.dnd-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  font-size: 12.5px;
+  opacity: 0.95;
+}
+.dnd-ghost.k-step {
+  border-color: var(--warn);
+}
+.dnd-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rule-root.dragging-active .blk-children {
+  min-height: 24px;
+}
+/* 좁은 화면에서는 조건·패턴 블록이 여러 줄로 접히므로 메뉴(이동 핸들 포함)를 우측 상단에 고정 */
+@media (max-width: 760px) {
+  .blk.cond {
+    position: relative;
+    padding-top: 34px;
+  }
+  .blk.cond > .cond-row > .blk-menu {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+  }
+  .blk.cond > .cond-row > .badge {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+  }
+}

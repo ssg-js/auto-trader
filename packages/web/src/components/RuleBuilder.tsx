@@ -1,6 +1,7 @@
 import {
   CANDLE_PATTERNS,
   COMPARATOR_LABEL,
+  describeRule,
   COMPARATORS,
   defaultIndicatorRef,
   INDICATORS,
@@ -23,6 +24,7 @@ import {
 } from '@auto-trader/core';
 import { fmt } from '../hooks';
 import { Help } from './Help';
+import { DndProvider, DragHandle, useDnd, useRuleDnd } from './dnd';
 
 /**
  * 플로우차트형 블록 빌더.
@@ -41,12 +43,22 @@ interface Props {
 }
 
 export function RuleBuilder(props: Props) {
+  const { rootRef, preview, ctx, ghost } = useRuleDnd(props.node, props.onChange);
   return (
-    <div className="rule-root">
-      <GroupBlock {...props} depth={0} />
-    </div>
+    <DndProvider value={ctx}>
+      <div className={`rule-root ${ctx?.dragId ? 'dragging-active' : ''}`} ref={rootRef}>
+        {/* 드래그 중에는 미리보기 트리를 그린다 (놓기 전까지 실제 전략은 그대로) */}
+        <GroupBlock {...props} node={preview} depth={0} />
+      </div>
+      {ghost}
+    </DndProvider>
   );
 }
+
+const dragLabel = (n: RuleNode) => {
+  const t = describeRule(n);
+  return t.length > 70 ? `${t.slice(0, 68)}…` : t;
+};
 
 const readOnly = (p: { onChange?: unknown }) => !p.onChange;
 
@@ -82,6 +94,7 @@ function GroupBlock({
   const removeChild = (i: number) => set({ children: node.children.filter((_, j) => j !== i) });
   const add = (c: RuleNode) => set({ children: [...node.children, c] });
   const t = trace?.[node.id];
+  const dnd = useDnd();
 
   return (
     <div className={`blk group depth-${depth % 3} ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
@@ -102,10 +115,12 @@ function GroupBlock({
         {depth === 0 && <Help topic="groupBlock" />}
         <span className="spacer" />
         {t && <span className={`badge ${t.result ? 'ok' : 'no'}`}>{t.result ? 'TRUE' : 'FALSE'}</span>}
-        {!ro && onRemove && <BlockMenu disabled={node.disabled} onToggle={() => set({ disabled: !node.disabled })} onRemove={onRemove} />}
+        {!ro && onRemove && (
+          <BlockMenu disabled={node.disabled} onToggle={() => set({ disabled: !node.disabled })} onRemove={onRemove} drag={{ id: node.id, label: dragLabel(node) }} />
+        )}
       </div>
 
-      <div className="blk-children">
+      <div className="blk-children" data-dnd-list={`group:${node.id}`}>
         {node.children.length === 0 && <div className="empty-slot">조건이 없습니다{!ro && ' — 아래에서 추가하세요'}</div>}
         {node.children.map((c, i) => {
           const common = {
@@ -114,7 +129,13 @@ function GroupBlock({
             onDuplicate: () => set({ children: [...node.children.slice(0, i + 1), cloneWithNewIds(c), ...node.children.slice(i + 1)] }),
           };
           return (
-            <div className="child" key={c.id}>
+            <div
+              className={`child ${dnd?.dragId === c.id ? 'dnd-placeholder' : ''}`}
+              key={c.id}
+              data-dnd-item=""
+              data-dnd-id={c.id}
+              data-dnd-kind="node"
+            >
               {i > 0 && <div className="joint">{node.op}</div>}
               {c.type === 'group' && (
                 <GroupBlock
@@ -212,7 +233,15 @@ function PatternBlock({
         <span className="muted small hint">{PATTERN_HINT[node.pattern]}</span>
         <span className="spacer" />
         {t && <span className={`badge ${t.result ? 'ok' : 'no'}`}>{t.result ? 'TRUE' : 'FALSE'}</span>}
-        {!ro && <BlockMenu disabled={node.disabled} onToggle={() => set({ disabled: !node.disabled })} onRemove={onRemove} onDuplicate={onDuplicate} />}
+        {!ro && (
+          <BlockMenu
+            disabled={node.disabled}
+            onToggle={() => set({ disabled: !node.disabled })}
+            onRemove={onRemove}
+            onDuplicate={onDuplicate}
+            drag={{ id: node.id, label: dragLabel(node) }}
+          />
+        )}
       </div>
     </div>
   );
@@ -241,6 +270,7 @@ function SequenceBlock({
     set({ steps: node.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
   const t = trace?.[node.id];
   const stage = t?.stage ?? -1;
+  const dnd = useDnd();
 
   return (
     <div className={`blk sequence ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
@@ -254,18 +284,32 @@ function SequenceBlock({
             {t.result ? '완료 → 신호' : `${stage}/${t.total} 단계 진행`}
           </span>
         )}
-        {!ro && <BlockMenu disabled={node.disabled} onToggle={() => set({ disabled: !node.disabled })} onRemove={onRemove} onDuplicate={onDuplicate} />}
+        {!ro && (
+          <BlockMenu
+            disabled={node.disabled}
+            onToggle={() => set({ disabled: !node.disabled })}
+            onRemove={onRemove}
+            onDuplicate={onDuplicate}
+            drag={{ id: node.id, label: dragLabel(node) }}
+          />
+        )}
       </div>
       <label className="check small">
         <input type="checkbox" checked={node.restartOnFirst ?? true} disabled={ro} onChange={(e) => set({ restartOnFirst: e.target.checked })} />
         기다리는 중 1단계 조건이 다시 나오면 1단계부터 다시 시작 (예: 새 첫 바닥)
       </label>
 
-      <ol className="steps">
+      <ol className="steps" data-dnd-list={`seq:${node.id}`}>
         {node.steps.map((st, i) => {
           const state = t ? (t.result || i < stage ? 'done' : i === stage ? 'waiting' : '') : '';
           return (
-            <li key={st.id} className={`step ${state}`}>
+            <li
+              key={st.id}
+              className={`step ${state} ${dnd?.dragId === st.id ? 'dnd-placeholder' : ''}`}
+              data-dnd-item=""
+              data-dnd-id={st.id}
+              data-dnd-kind="step"
+            >
               <div className="step-bar">
                 <span className="step-no">{i + 1}</span>
                 <input
@@ -293,9 +337,12 @@ function SequenceBlock({
                 {state === 'done' && <span className="badge ok">✓</span>}
                 <span className="spacer" />
                 {!ro && node.steps.length > 1 && (
-                  <button className="icon danger" title="단계 삭제" onClick={() => set({ steps: node.steps.filter((_, j) => j !== i) })}>
-                    ✕
-                  </button>
+                  <span className="blk-menu">
+                    <button className="icon danger" title="단계 삭제" onClick={() => set({ steps: node.steps.filter((_, j) => j !== i) })}>
+                      ✕
+                    </button>
+                    <DragHandle id={st.id} kind="step" label={`${i + 1}단계${st.label ? ` · ${st.label}` : ''}`} />
+                  </span>
                 )}
               </div>
               <GroupBlock
@@ -322,7 +369,19 @@ function SequenceBlock({
   );
 }
 
-function BlockMenu({ disabled, onToggle, onRemove, onDuplicate }: { disabled?: boolean; onToggle: () => void; onRemove: () => void; onDuplicate?: () => void }) {
+function BlockMenu({
+  disabled,
+  onToggle,
+  onRemove,
+  onDuplicate,
+  drag,
+}: {
+  disabled?: boolean;
+  onToggle: () => void;
+  onRemove: () => void;
+  onDuplicate?: () => void;
+  drag?: { id: string; label: string };
+}) {
   return (
     <span className="blk-menu">
       {onDuplicate && (
@@ -336,6 +395,7 @@ function BlockMenu({ disabled, onToggle, onRemove, onDuplicate }: { disabled?: b
       <button className="icon danger" title="삭제" onClick={onRemove}>
         ✕
       </button>
+      {drag && <DragHandle id={drag.id} kind="node" label={drag.label} />}
     </span>
   );
 }
@@ -376,7 +436,15 @@ function ConditionBlock({
             {fmt.num(t.left)} / {fmt.num(t.right)}
           </span>
         )}
-        {!ro && <BlockMenu disabled={node.disabled} onToggle={() => set({ disabled: !node.disabled })} onRemove={onRemove} onDuplicate={onDuplicate} />}
+        {!ro && (
+          <BlockMenu
+            disabled={node.disabled}
+            onToggle={() => set({ disabled: !node.disabled })}
+            onRemove={onRemove}
+            onDuplicate={onDuplicate}
+            drag={{ id: node.id, label: dragLabel(node) }}
+          />
+        )}
       </div>
     </div>
   );

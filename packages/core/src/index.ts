@@ -7,3 +7,4 @@ export * from './builders';
 export * from './describe';
 export * from './synthetic';
 export * from './explain';
+export * from './tree';

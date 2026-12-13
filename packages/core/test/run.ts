@@ -14,6 +14,8 @@ import {
   rossCameronRsiTemplates,
   runPortfolioBacktest,
   explainStrategy,
+  moveItem,
+  findLocation,
   price,
   rsi,
   runBacktest,
@@ -247,6 +249,40 @@ test('전략 설명: 블록 구조를 그대로 풀어씀', () => {
   assert.ok(e.exit.some((l) => l.text.includes('최근 2봉 중 가장 낮은 저가')));
   assert.ok(e.example?.includes('목표가 106'));
   assert.ok(long.guide && long.guide.includes('두 번째 바닥'));
+});
+
+test('블록 이동: 같은 목록 순서 변경, 다른 그룹으로, 금지 규칙', () => {
+  const a = newCondition(price('close'), '>', val(1));
+  const b = newCondition(price('close'), '>', val(2));
+  const inner = newGroup('OR', [newCondition(price('close'), '>', val(3))]);
+  const seq = newSequence([newStep([newPattern()]), newStep([newPattern('bearish')])]);
+  const root = newGroup('AND', [a, b, inner, seq]);
+  const ids = (g: { children: { id: string }[] }) => g.children.map((c) => c.id);
+
+  // b 를 맨 앞으로
+  const r1 = moveItem(root, b.id, `group:${root.id}`, 0)!;
+  assert.deepEqual(ids(r1), [b.id, a.id, inner.id, seq.id]);
+  assert.deepEqual(ids(root), [a.id, b.id, inner.id, seq.id]); // 원본 불변
+  // a 를 안쪽 OR 그룹 끝으로
+  const r2 = moveItem(root, a.id, `group:${inner.id}`, 9)!;
+  assert.deepEqual(ids(r2), [b.id, inner.id, seq.id]);
+  assert.equal(findLocation(r2, a.id)!.list, `group:${inner.id}`);
+  assert.equal(findLocation(r2, a.id)!.index, 1);
+  // 블록을 단계의 조건 그룹 안으로
+  const r3 = moveItem(root, b.id, `group:${seq.steps[1].rule.id}`, 0)!;
+  assert.equal(findLocation(r3, b.id)!.list, `group:${seq.steps[1].rule.id}`);
+  // 단계 순서 바꾸기
+  const r4 = moveItem(root, seq.steps[1].id, `seq:${seq.id}`, 0)!;
+  const seq4 = r4.children.find((c) => c.id === seq.id) as typeof seq;
+  assert.deepEqual(seq4.steps.map((s) => s.id), [seq.steps[1].id, seq.steps[0].id]);
+  // 금지: 그룹을 자기 안으로 / 단계를 그룹 목록으로 / 블록을 단계 목록으로 / 단계 블록을 단계 안으로
+  assert.equal(moveItem(root, inner.id, `group:${inner.id}`, 0), null);
+  assert.equal(moveItem(root, seq.steps[0].id, `group:${root.id}`, 0), null);
+  assert.equal(moveItem(root, a.id, `seq:${seq.id}`, 0), null);
+  const wrap = newGroup('AND', [seq]);
+  const root2 = newGroup('AND', [wrap, newSequence()]);
+  const other = root2.children[1] as typeof seq;
+  assert.equal(moveItem(root2, wrap.id, `group:${other.steps[0].rule.id}`, 0), null);
 });
 
 let failed = 0;
