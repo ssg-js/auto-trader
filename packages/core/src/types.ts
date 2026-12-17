@@ -110,11 +110,26 @@ export const CANDLE_PATTERNS = [
 ] as const;
 export type CandlePattern = (typeof CANDLE_PATTERNS)[number];
 
+/** 화면 목록에 보이는 패턴. consecutive* 는 예전 저장본 호환용으로만 남김 (양봉/음봉 + 개수로 표현) */
+export const PICKABLE_PATTERNS = ['bullish', 'bearish', 'bullishEngulfing', 'bearishEngulfing'] as const satisfies readonly CandlePattern[];
+
+/** 개수(연속) 칸이 있는 패턴인지 */
+export const isCountPattern = (p: CandlePattern) =>
+  p === 'bullish' || p === 'bearish' || p === 'consecutiveBullish' || p === 'consecutiveBearish';
+
+/** 예전 consecutiveBullish/Bearish 를 양봉/음봉으로 바꿔 부름 */
+export const basePattern = (p: CandlePattern): CandlePattern =>
+  p === 'consecutiveBullish' ? 'bullish' : p === 'consecutiveBearish' ? 'bearish' : p;
+
+/** 연속 개수. 양봉/음봉은 기본 1, 예전 consecutive* 는 기본 3 */
+export const patternCount = (p: CandlePattern, count?: number): number =>
+  Math.max(1, Math.floor(count ?? (p.startsWith('consecutive') ? 3 : 1)));
+
 export interface PatternNode {
   id: string;
   type: 'pattern';
   pattern: CandlePattern;
-  /** consecutive* 에서 연속 개수 (기본 3) */
+  /** 양봉/음봉: 이 봉 포함 연속 개수 (기본 1). 예전 consecutive* 는 기본 3 */
   count?: number;
   /** n 봉 전 캔들 기준 */
   offset?: number;

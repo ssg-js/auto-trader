@@ -310,11 +310,31 @@ function StepFields({
   );
 }
 
-export function Offset({ value, onChange, disabled }: { value?: number; onChange: (v: number | undefined) => void; disabled?: boolean }) {
+export function Offset({
+  value,
+  onChange,
+  disabled,
+  prefix,
+}: {
+  value?: number;
+  onChange: (v: number | undefined) => void;
+  disabled?: boolean;
+  /** 있으면 "[prefix] [n]봉 전" 형태로 표시 (예: 캔들 패턴의 "기준 [0]봉 전") */
+  prefix?: string;
+}) {
+  const input = <NumInput integer min={0} value={value ?? 0} disabled={disabled} onChange={(v) => onChange(v || undefined)} />;
+  if (prefix)
+    return (
+      <label className="param" title="몇 봉 전 캔들을 기준으로 볼지 (0 = 지금 막 끝난 봉)">
+        <span>{prefix}</span>
+        {input}
+        <span>봉 전</span>
+      </label>
+    );
   return (
     <label className="param" title="n 봉 전 값 (0 = 현재 봉)">
       <span>봉 전</span>
-      <NumInput integer min={0} value={value ?? 0} disabled={disabled} onChange={(v) => onChange(v || undefined)} />
+      {input}
     </label>
   );
 }

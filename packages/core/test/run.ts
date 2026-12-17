@@ -14,6 +14,7 @@ import {
   rossCameronRsiTemplates,
   runPortfolioBacktest,
   explainStrategy,
+  describeRule,
   moveItem,
   findLocation,
   price,
@@ -131,6 +132,32 @@ test('캔들 패턴: 장악형 / 연속 음봉', () => {
   assert.equal(matchPattern(cs, 3, 'bullishEngulfing'), true);
   assert.equal(matchPattern(cs, 4, 'bearishEngulfing'), false);
   assert.equal(matchPattern(cs, 4, 'bearish'), true);
+});
+
+test('캔들 패턴: 음봉 n개 연속 == 예전 consecutiveBearish', () => {
+  const cs = ohlc([
+    [10, 10.5, 9, 9.5], // 음
+    [9.5, 9.6, 8.8, 9], // 음
+    [9, 9.1, 8, 8.2], // 음
+    [8.2, 9.5, 8.1, 9.3], // 양
+    [9.3, 9.4, 8.9, 9.1], // 음
+    [9.1, 9.2, 8.5, 8.6], // 음
+    [8.6, 8.7, 8.0, 8.1], // 음
+  ]);
+  for (let i = 0; i < cs.length; i++) {
+    assert.equal(matchPattern(cs, i, 'bearish', 3), matchPattern(cs, i, 'consecutiveBearish', 3), `i=${i}`);
+    assert.equal(matchPattern(cs, i, 'bullish', 2), matchPattern(cs, i, 'consecutiveBullish', 2), `i=${i}`);
+    // 개수 없는 예전 consecutive* 는 3개, 양봉/음봉은 1개
+    assert.equal(matchPattern(cs, i, 'consecutiveBearish'), matchPattern(cs, i, 'bearish', 3), `i=${i}`);
+  }
+  assert.equal(matchPattern(cs, 2, 'bearish', 3), true);
+  assert.equal(matchPattern(cs, 1, 'bearish', 3), false); // 앞에 봉이 모자람
+  assert.equal(matchPattern(cs, 4, 'bearish', 3), false);
+  assert.equal(matchPattern(cs, 6, 'bearish', 3), true);
+  assert.equal(matchPattern(cs, 4, 'bearish'), true); // 기본 1개
+  assert.equal(describeRule(newPattern('bearish', 3)), '[음봉 3개 연속]');
+  assert.equal(describeRule({ ...newPattern('consecutiveBullish'), offset: 1 }), '[양봉 3개 연속 (기준 1봉 전)]');
+  assert.equal(describeRule(newPattern('bullish')), '[양봉]');
 });
 
 test('단계 블록: 순서대로, 다음 캔들부터, 시간 초과 시 처음으로', () => {

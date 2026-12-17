@@ -1,5 +1,8 @@
 import {
-  CANDLE_PATTERNS,
+  basePattern,
+  isCountPattern,
+  PICKABLE_PATTERNS,
+  patternCount,
   COMPARATOR_LABEL,
   describeRule,
   COMPARATORS,
@@ -201,13 +204,13 @@ function GroupBlock({
 
 // ───────────────────────── 캔들 패턴 블록 ─────────────────────────
 
-const PATTERN_HINT: Record<CandlePattern, string> = {
+const PATTERN_HINT: Record<string, string> = {
   bullish: '종가 > 시가',
   bearish: '종가 < 시가',
+  bullishRun: '이 봉 포함 연속 양봉',
+  bearishRun: '이 봉 포함 연속 음봉',
   bullishEngulfing: '음봉 다음, 그 몸통을 통째로 덮는 양봉',
   bearishEngulfing: '양봉 다음, 그 몸통을 통째로 덮는 음봉',
-  consecutiveBullish: 'n 개 연속 양봉 (이 봉 포함)',
-  consecutiveBearish: 'n 개 연속 음봉 (이 봉 포함)',
 };
 
 function PatternBlock({
@@ -226,27 +229,33 @@ function PatternBlock({
   const ro = !onChange;
   const set = (patch: Partial<PatternNode>) => onChange?.({ ...node, ...patch });
   const t = trace?.[node.id];
-  const consecutive = node.pattern.startsWith('consecutive');
+  // 예전 consecutiveBullish/Bearish 는 "양봉/음봉 [n]개 연속" 으로 보여 줌 (저장값은 건드리기 전까지 그대로)
+  const base = basePattern(node.pattern);
+  const hasCount = isCountPattern(node.pattern);
+  const count = patternCount(node.pattern, node.count);
+  const pickPattern = (p: CandlePattern) =>
+    onChange?.({ ...node, pattern: p, count: isCountPattern(p) && hasCount && count > 1 ? count : undefined });
+  const setCount = (v?: number) => onChange?.({ ...node, pattern: base, count: v && v > 1 ? v : undefined });
   return (
     <div className={`blk cond pattern ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
       <div className="cond-row">
         <span className="blk-tag">캔들</span>
         <Help topic="patternBlock" />
-        <select value={node.pattern} disabled={ro} onChange={(e) => set({ pattern: e.target.value as CandlePattern })}>
-          {CANDLE_PATTERNS.map((p) => (
+        <select value={base} disabled={ro} onChange={(e) => pickPattern(e.target.value as CandlePattern)}>
+          {PICKABLE_PATTERNS.map((p) => (
             <option key={p} value={p}>
               {PATTERN_LABEL[p]}
             </option>
           ))}
         </select>
-        {consecutive && (
-          <label className="param">
-            <NumInput integer min={1} max={20} value={node.count ?? 3} disabled={ro} onChange={(v) => set({ count: v ?? 3 })} />
-            <span>개</span>
+        {hasCount && (
+          <label className="param" title="이 봉 포함 몇 개가 연달아 나와야 하는지 (1 = 이 봉 하나)">
+            <NumInput integer min={1} max={20} value={count} disabled={ro} onChange={setCount} />
+            <span>개 연속</span>
           </label>
         )}
-        <Offset value={node.offset} disabled={ro} onChange={(offset) => set({ offset })} />
-        <span className="muted small hint">{PATTERN_HINT[node.pattern]}</span>
+        <Offset prefix="기준" value={node.offset} disabled={ro} onChange={(offset) => set({ offset })} />
+        <span className="muted small hint">{PATTERN_HINT[hasCount && count > 1 ? `${base}Run` : base]}</span>
         <span className="spacer" />
         {t && <span className={`badge ${t.result ? 'ok' : 'no'}`}>{t.result ? 'TRUE' : 'FALSE'}</span>}
         {!ro && (

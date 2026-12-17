@@ -14,6 +14,7 @@ import type {
   SequenceStates,
   Strategy,
 } from './types';
+import { basePattern, patternCount } from './types';
 
 /**
  * 규칙 평가 엔진.
@@ -187,32 +188,32 @@ const isBull = (c: Candle) => c.close > c.open;
 const isBear = (c: Candle) => c.close < c.open;
 
 /** i 번째 봉에서 패턴이 성립하는지 */
-export function matchPattern(candles: Candle[], i: number, pattern: CandlePattern, count = 3): boolean {
+export function matchPattern(candles: Candle[], i: number, pattern: CandlePattern, count?: number): boolean {
   const c = candles[i];
   if (!c) return false;
   const p = candles[i - 1];
   switch (pattern) {
-    case 'bullish':
-      return isBull(c);
-    case 'bearish':
-      return isBear(c);
     // 장악형: 뒤 캔들 몸통이 앞 캔들(반대 색) 몸통을 통째로 감쌈
     case 'bullishEngulfing':
       return !!p && isBear(p) && isBull(c) && c.open <= p.close && c.close >= p.open;
     case 'bearishEngulfing':
       return !!p && isBull(p) && isBear(c) && c.open >= p.close && c.close <= p.open;
+    // 양봉/음봉: 이 봉 포함 n 개 연속 (예전 consecutive* 도 같은 판정)
+    case 'bullish':
+    case 'bearish':
     case 'consecutiveBullish':
     case 'consecutiveBearish': {
-      if (i - count + 1 < 0) return false;
-      const test = pattern === 'consecutiveBullish' ? isBull : isBear;
-      for (let j = i - count + 1; j <= i; j++) if (!test(candles[j])) return false;
+      const n = patternCount(pattern, count);
+      if (i - n + 1 < 0) return false;
+      const test = basePattern(pattern) === 'bullish' ? isBull : isBear;
+      for (let j = i - n + 1; j <= i; j++) if (!test(candles[j])) return false;
       return true;
     }
   }
 }
 
 function evalPattern(node: PatternNode, ctx: EvalContext, trace?: EvalTrace): boolean {
-  const result = matchPattern(ctx.candles, ctx.index - (node.offset ?? 0), node.pattern, node.count ?? 3);
+  const result = matchPattern(ctx.candles, ctx.index - (node.offset ?? 0), node.pattern, node.count);
   if (trace) trace[node.id] = { result };
   return result;
 }

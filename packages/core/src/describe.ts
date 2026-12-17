@@ -1,5 +1,5 @@
 import { describeIndicator } from './indicators';
-import type { CalcOp, CandlePattern, Comparator, Operand, RuleNode } from './types';
+import { basePattern, isCountPattern, patternCount, type CalcOp, type CandlePattern, type Comparator, type Operand, type PatternNode, type RuleNode } from './types';
 
 export const PATTERN_LABEL: Record<CandlePattern, string> = {
   bullish: '양봉',
@@ -9,6 +9,14 @@ export const PATTERN_LABEL: Record<CandlePattern, string> = {
   consecutiveBullish: '양봉 연속',
   consecutiveBearish: '음봉 연속',
 };
+
+/** 패턴 이름 + 개수. 예) 양봉, 음봉 3개 연속, 상승 장악형 */
+export function patternName(node: Pick<PatternNode, 'pattern' | 'count'>): string {
+  const base = basePattern(node.pattern);
+  if (!isCountPattern(node.pattern)) return PATTERN_LABEL[base];
+  const n = patternCount(node.pattern, node.count);
+  return n > 1 ? `${PATTERN_LABEL[base]} ${n}개 연속` : PATTERN_LABEL[base];
+}
 
 const PRICE_LABEL = { open: '시가', high: '고가', low: '저가', close: '종가', volume: '거래량' } as const;
 const POS_LABEL = { pnlPct: '수익률(%)', barsHeld: '보유 봉 수', drawdownFromPeakPct: '고점대비 하락(%)' } as const;
@@ -54,8 +62,7 @@ export function describeOperand(op: Operand, vars: VarNames = {}): string {
 /** 사람이 읽는 규칙 문자열. 예: (RSI(14) 상향 돌파 30 AND 종가 > EMA(200)) */
 export function describeRule(node: RuleNode, vars: VarNames = {}): string {
   if (node.type === 'pattern') {
-    const n = node.pattern.startsWith('consecutive') ? ` ${node.count ?? 3}개` : '';
-    return `[${PATTERN_LABEL[node.pattern]}${n}${node.offset ? ` ${node.offset}봉 전` : ''}]`;
+    return `[${patternName(node)}${node.offset ? ` (기준 ${node.offset}봉 전)` : ''}]`;
   }
   if (node.type === 'sequence')
     return node.steps

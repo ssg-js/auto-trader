@@ -121,7 +121,7 @@ export function strategyTemplates(): Strategy[] {
 
 const GUIDE_LONG = `RSI가 30 아래로 내려가면 "많이 팔렸으니 곧 오른다"고 바로 사기 쉽지만, 실제로는 거기서 더 빠지는 경우가 많습니다. 이 전략은 RSI를 "지금 지켜볼 만한 자리인가"를 거르는 필터로만 쓰고, 진짜 진입은 캔들 모양과 볼린저 밴드로 방향이 바뀌는 걸 두 번 확인한 뒤에 합니다. 데이 트레이더 로스 카메론의 방식으로 소개된 RSI 쌍바닥 매매법을 블록으로 옮긴 것입니다.
 
-① 첫 번째 바닥 (지켜볼 자리) — RSI가 30 아래이고, 하락 장악형이나 음봉 3연속이 나오면서 그 봉이 볼린저 밴드 하단 "밖"에서 끝납니다. 파는 힘이 평소보다 과하게 밀어붙였다는 뜻입니다. 아직 사지 않고 지켜보기만 합니다. (백테스트 차트의 노란 숫자 1)
+① 첫 번째 바닥 (지켜볼 자리) — RSI가 30 아래이고, 하락 장악형이나 음봉 3개 연속이 나오면서 그 봉이 볼린저 밴드 하단 "밖"에서 끝납니다. 파는 힘이 평소보다 과하게 밀어붙였다는 뜻입니다. 아직 사지 않고 지켜보기만 합니다. (백테스트 차트의 노란 숫자 1)
 
 ② 상승 장악형 — 바로 앞 음봉을 통째로 덮는 큰 양봉입니다. 내리던 힘이 일단 멈추고 사는 쪽이 들어오기 시작했다는 신호입니다. 하지만 이만큼 세게 빠진 뒤에는 보통 한 번 더 눌리기 때문에 여기서도 아직 사지 않습니다.
 
@@ -133,7 +133,7 @@ const GUIDE_LONG = `RSI가 30 아래로 내려가면 "많이 팔렸으니 곧 �
 
 const GUIDE_SHORT = `쌍바닥 전략을 위아래로 뒤집은 것입니다. RSI가 70 위로 올라갔다고 바로 팔지 않고, 꼭대기가 두 번 만들어지는 걸 확인한 뒤 숏(공매도)으로 들어갑니다.
 
-① 첫 번째 꼭대기 (지켜볼 자리) — RSI 70 위이고, 상승 장악형이나 양봉 3연속이 나오면서 그 봉이 볼린저 밴드 상단 "밖"에서 끝납니다. 사는 힘이 과하게 밀어 올렸다는 뜻입니다.
+① 첫 번째 꼭대기 (지켜볼 자리) — RSI 70 위이고, 상승 장악형이나 양봉 3개 연속이 나오면서 그 봉이 볼린저 밴드 상단 "밖"에서 끝납니다. 사는 힘이 과하게 밀어 올렸다는 뜻입니다.
 
 ② 하락 장악형 — 바로 앞 양봉을 통째로 덮는 큰 음봉. 오르던 힘이 일단 멈췄다는 신호입니다.
 
@@ -145,7 +145,7 @@ const GUIDE_SHORT = `쌍바닥 전략을 위아래로 뒤집은 것입니다. RS
 
 /**
  * 로스 카메론 RSI 쌍바닥 / 쌍봉 (1시간봉)
- *  1단계: RSI 30 아래 + (하락 장악형 또는 음봉 3연속) + 종가가 볼린저 하단 밖  → 지켜볼 자리 (첫 번째 바닥)
+ *  1단계: RSI 30 아래 + (하락 장악형 또는 음봉 3개 연속) + 종가가 볼린저 하단 밖  → 지켜볼 자리 (첫 번째 바닥)
  *  2단계: 상승 장악형 (내리던 힘이 멈춤)
  *  3단계: 두 번째 바닥이 밴드 안에서 버티고 + 상승 장악형  → 이 봉이 끝나면 진입
  *  손절: 두 번째 바닥 저가 (최근 2봉 최저가), 목표: 손절 폭의 3배
@@ -169,7 +169,7 @@ export function rossCameronRsiTemplates(): Strategy[] {
           newStep(
             [
               newCondition(ind('RSI', { period: 14 }), '<', val(30)),
-              newGroup('OR', [newPattern('bearishEngulfing'), newPattern('consecutiveBearish', 3)]),
+              newGroup('OR', [newPattern('bearishEngulfing'), newPattern('bearish', 3)]),
               newCondition(price('close'), '<', bb('lower')),
             ],
             undefined,
@@ -206,7 +206,7 @@ export function rossCameronRsiTemplates(): Strategy[] {
           newStep(
             [
               newCondition(ind('RSI', { period: 14 }), '>', val(70)),
-              newGroup('OR', [newPattern('bullishEngulfing'), newPattern('consecutiveBullish', 3)]),
+              newGroup('OR', [newPattern('bullishEngulfing'), newPattern('bullish', 3)]),
               newCondition(price('close'), '>', bb('upper')),
             ],
             undefined,

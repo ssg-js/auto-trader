@@ -5,6 +5,9 @@ import {
   isMultiSymbol,
   maxPositionsOf,
   universeMode,
+  basePattern,
+  isCountPattern,
+  patternCount,
   type Comparator,
   type GroupNode,
   type Operand,
@@ -150,6 +153,8 @@ const PATTERN_HINT: Record<string, string> = {
   bearishEngulfing: '양봉 바로 다음에, 그 양봉의 몸통을 통째로 덮는 음봉 — 오르던 힘을 파는 쪽이 한 번에 뒤집었다는 뜻',
   consecutiveBullish: '이번 봉까지 포함해 양봉이 연달아 나옴',
   consecutiveBearish: '이번 봉까지 포함해 음봉이 연달아 나옴',
+  bullishRun: '이번 봉까지 포함해 양봉(종가 > 시가)이 연달아 나옴',
+  bearishRun: '이번 봉까지 포함해 음봉(종가 < 시가)이 연달아 나옴',
 };
 
 /** 지표 자체를 처음 보는 사람용 한 줄 설명 */
@@ -179,13 +184,14 @@ function explainNode(n: RuleNode, depth: number, out: ExplainLine[]): void {
       return;
     case 'pattern': {
       const when = ago(n.offset);
-      const text =
-        n.pattern === 'consecutiveBullish' || n.pattern === 'consecutiveBearish'
-          ? `${when}${n.pattern === 'consecutiveBullish' ? '양봉' : '음봉'}이 ${n.count ?? 3}개 연속으로 나옴`
-          : n.pattern === 'bullish' || n.pattern === 'bearish'
-            ? `${when}${PATTERN_LABEL[n.pattern]}이 나옴`
-            : `${when}${PATTERN_LABEL[n.pattern]} 캔들이 나옴`;
-      out.push({ kind: 'pattern', depth, text, hint: PATTERN_HINT[n.pattern] });
+      const base = basePattern(n.pattern);
+      const cnt = isCountPattern(n.pattern) ? patternCount(n.pattern, n.count) : 1;
+      const text = !isCountPattern(n.pattern)
+        ? `${when}${PATTERN_LABEL[base]} 캔들이 나옴`
+        : cnt > 1
+          ? `${when}${PATTERN_LABEL[base]}이 ${cnt}개 연속으로 나옴`
+          : `${when}${PATTERN_LABEL[base]}이 나옴`;
+      out.push({ kind: 'pattern', depth, text, hint: PATTERN_HINT[cnt > 1 ? `${base}Run` : base] });
       return;
     }
     case 'group':
