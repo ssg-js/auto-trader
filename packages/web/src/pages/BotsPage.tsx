@@ -40,6 +40,29 @@ export function BotsPage() {
     }
   };
 
+  if (meta?.mode === 'browser')
+    return (
+      <div className="page">
+        <header className="page-head">
+          <div>
+            <h1>봇</h1>
+            <p className="muted">실시간 시세로 전략을 실행합니다. 모의투자는 가상 자산, 실전은 내 Binance 계정.</p>
+          </div>
+        </header>
+        <section className="card">
+          <h3>
+            지금은 브라우저 모드입니다 <Help topic="browserMode" />
+          </h3>
+          <p className="muted">
+            봇은 창을 닫아도 24시간 시세를 지켜봐야 해서 매매 서버가 필요합니다. 지금은 전략 만들기와 백테스트로 먼저 검증하세요.
+          </p>
+          <p className="muted small">
+            서버를 준비했다면 <Link to="/settings">설정</Link>에서 서버 주소를 연결하면 이 화면에서 모의투자를 시작할 수 있습니다.
+          </p>
+        </section>
+      </div>
+    );
+
   const liveOk = meta?.live.enabled;
   const running = bots?.filter((b) => b.status === 'running') ?? [];
 

@@ -8,3 +8,4 @@ packages/web/android/
 packages/web/ios/
 .DS_Store
 *.log
+.vercel

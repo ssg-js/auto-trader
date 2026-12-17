@@ -32,7 +32,8 @@ export function App() {
               </NavLink>
             ))}
             <div className="nav-foot">
-              {meta && (
+              {meta?.mode === 'browser' && <div className="net" title="서버 없이 이 브라우저 안에서 동작 중">브라우저 모드</div>}
+              {meta && meta.mode !== 'browser' && (
                 <div className={`net ${meta.live.enabled ? (meta.live.testnet ? 'testnet' : 'mainnet') : ''}`}>
                   {meta.live.enabled ? (meta.live.testnet ? '실전: TESTNET' : '실전: MAINNET') : '실전 비활성'}
                 </div>

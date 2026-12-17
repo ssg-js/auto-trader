@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { TIMEFRAME_MS, type Candle, type Timeframe } from '@auto-trader/core';
+import { createMarketData, type Candle, type Timeframe } from '@auto-trader/core';
 import { BINANCE_URLS, config } from '../config';
 
 type Net = 'mainnet' | 'testnet';
@@ -34,51 +34,24 @@ async function request<T>(net: Net, path: string, init?: RequestInit, attempt = 
   return body as T;
 }
 
-type RawKline = [number, string, string, string, string, string, number, ...unknown[]];
+/** 공개 시세(키 불필요) — 로직은 core/market.ts 를 같이 쓰고, 요청만 이 파일의 request(재시도 포함)로 보낸다 */
+const markets = {
+  mainnet: createMarketData((path) => request('mainnet', path)),
+  testnet: createMarketData((path) => request('testnet', path)),
+};
+export const marketData = (net: Net = 'mainnet') => markets[net];
 
-const toCandle = (k: RawKline): Candle => ({
-  openTime: k[0],
-  open: +k[1],
-  high: +k[2],
-  low: +k[3],
-  close: +k[4],
-  volume: +k[5],
-  closeTime: k[6],
-});
-
-/** 공개 시세 — API 키 불필요 */
-export async function fetchKlines(
+export function fetchKlines(
   symbol: string,
   interval: Timeframe,
   opts: { startTime?: number; endTime?: number; limit?: number; net?: Net } = {},
 ): Promise<Candle[]> {
-  const q = new URLSearchParams({ symbol, interval, limit: String(opts.limit ?? 1000) });
-  if (opts.startTime) q.set('startTime', String(opts.startTime));
-  if (opts.endTime) q.set('endTime', String(opts.endTime));
-  const raw = await request<RawKline[]>(opts.net ?? 'mainnet', `/api/v3/klines?${q}`);
-  return raw.map(toCandle);
+  return markets[opts.net ?? 'mainnet'].fetchKlines(symbol, interval, opts);
 }
 
 /** 기간 지정 과거 캔들 (1000개씩 페이지네이션). 마감되지 않은 마지막 봉은 제외 */
-export async function fetchKlineRange(
-  symbol: string,
-  interval: Timeframe,
-  from: number,
-  to: number,
-  net: Net = 'mainnet',
-  maxCandles = 50_000,
-): Promise<Candle[]> {
-  const out: Candle[] = [];
-  let cursor = from;
-  while (cursor < to && out.length < maxCandles) {
-    const batch = await fetchKlines(symbol, interval, { startTime: cursor, endTime: to, limit: 1000, net });
-    if (!batch.length) break;
-    out.push(...batch);
-    cursor = batch[batch.length - 1].openTime + TIMEFRAME_MS[interval];
-    if (batch.length < 1000) break;
-  }
-  const now = Date.now();
-  return out.filter((c) => c.closeTime < now);
+export function fetchKlineRange(symbol: string, interval: Timeframe, from: number, to: number, net: Net = 'mainnet', maxCandles = 50_000) {
+  return markets[net].fetchKlineRange(symbol, interval, from, to, maxCandles);
 }
 
 // ───────────────────────── 거래소 정보 (수량 단위 등) ─────────────────────────

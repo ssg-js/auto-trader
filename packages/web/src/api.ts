@@ -1,7 +1,12 @@
 import type { BacktestResult, Candle, EquityPoint, EvalTrace, IndicatorDef, IndicatorType, Position, Strategy, Trade, ValidationIssue } from '@auto-trader/core';
 
+import { BROWSER_MODE_BOTS_MSG, local } from './local/backend';
+
 /**
- * 서버 주소: 웹(개발)은 vite 프록시로 같은 origin, 모바일 앱은 설정 화면에서 입력한 주소 사용.
+ * 연결 방식
+ *  - 서버 모드: 우리 매매 서버(/api)를 부름. 웹(개발)은 vite 프록시로 같은 origin, 모바일 앱은 설정에서 입력한 주소.
+ *  - 브라우저 모드: 서버 없이 이 브라우저 안에서 전략 저장·백테스트 (Vercel 같은 정적 배포용).
+ *    VITE_STANDALONE=1 로 빌드했고 설정에서 서버 주소를 넣지 않았을 때. 봇(모의/실전)은 쓸 수 없다.
  */
 const LS_URL = 'at.serverUrl';
 const LS_TOKEN = 'at.token';
@@ -35,6 +40,10 @@ export const connection = {
   },
   set token(v: string) {
     ls.set(LS_TOKEN, v.trim());
+  },
+  /** 서버 없이 브라우저 안에서만 동작하는지 */
+  get browserMode() {
+    return import.meta.env.VITE_STANDALONE === '1' && !this.serverUrl;
   },
   wsUrl() {
     const base = this.serverUrl || window.location.origin;
@@ -83,21 +92,34 @@ export interface BotLog {
   message: string;
 }
 export interface Meta {
+  /** server: 매매 서버에 연결됨 / browser: 서버 없이 브라우저 안에서 동작 */
+  mode: 'server' | 'browser';
   indicators: Record<IndicatorType, IndicatorDef>;
   timeframes: string[];
   templates: Strategy[];
   live: { enabled: boolean; testnet: boolean; hasKeys: boolean; maxOrderQuote: number; confirmPhrase: string };
 }
 
+const B = () => connection.browserMode;
+const noBots = (): Promise<never> => Promise.reject(new Error(BROWSER_MODE_BOTS_MSG));
+
 export const api = {
-  meta: () => req<Meta>('GET', '/meta'),
+  meta: (): Promise<Meta> => (B() ? local.meta() : req<Meta>('GET', '/meta').then((m) => ({ ...m, mode: 'server' as const }))),
   health: () => req<{ ok: boolean }>('GET', '/health'),
 
-  strategies: () => req<Strategy[]>('GET', '/strategies'),
-  strategy: (id: string) => req<Strategy>('GET', `/strategies/${id}`),
+  strategies: () => (B() ? local.strategies() : req<Strategy[]>('GET', '/strategies')),
+  strategy: (id: string) => (B() ? local.strategy(id) : req<Strategy>('GET', `/strategies/${id}`)),
   saveStrategy: (s: Strategy, isNew: boolean) =>
-    req<{ strategy: Strategy; warnings: ValidationIssue[] }>(isNew ? 'POST' : 'PUT', isNew ? '/strategies' : `/strategies/${s.id}`, s),
-  deleteStrategy: (id: string) => req('DELETE', `/strategies/${id}`),
+    B()
+      ? local.saveStrategy(s, isNew)
+      : req<{ strategy: Strategy; warnings: ValidationIssue[] }>(isNew ? 'POST' : 'PUT', isNew ? '/strategies' : `/strategies/${s.id}`, s),
+  deleteStrategy: (id: string) => (B() ? local.deleteStrategy(id) : req('DELETE', `/strategies/${id}`)),
+  /** 백업 파일의 전략들을 지금 연결된 곳(브라우저 또는 서버)에 저장 */
+  importStrategies: async (list: Strategy[]) => {
+    if (B()) return local.importStrategies(list);
+    for (const s of list) await req('POST', '/strategies', s);
+    return list.length;
+  },
 
   backtest: (body: {
     strategy?: Strategy;
@@ -106,21 +128,27 @@ export const api = {
     to: number;
     source: 'binance' | 'synthetic';
     config?: { initialCapital?: number; feeRate?: number; slippagePct?: number };
-  }) => req<{ runId: string; result: BacktestResult; chartSymbol: string; candles: Candle[]; failed: string[] }>('POST', '/backtest', body),
-  backtestCandles: (runId: string, symbol: string) => req<Candle[]>('GET', `/backtest/${runId}/candles?symbol=${symbol}`),
+  }) =>
+    B()
+      ? local.backtest(body)
+      : req<{ runId: string; result: BacktestResult; chartSymbol: string; candles: Candle[]; failed: string[] }>('POST', '/backtest', body),
+  backtestCandles: (runId: string, symbol: string) =>
+    B() ? local.backtestCandles(runId, symbol) : req<Candle[]>('GET', `/backtest/${runId}/candles?symbol=${symbol}`),
   universe: (s: Pick<Strategy, 'universe' | 'symbol'>) =>
-    req<{ count: number; symbols: { symbol: string; quoteVolume24h: number }[] }>('POST', '/universe', { universe: s.universe, symbol: s.symbol }),
+    B()
+      ? local.universe(s)
+      : req<{ count: number; symbols: { symbol: string; quoteVolume24h: number }[] }>('POST', '/universe', { universe: s.universe, symbol: s.symbol }),
 
   candles: (symbol: string, timeframe: string, limit = 300) =>
-    req<Candle[]>('GET', `/candles?symbol=${symbol}&timeframe=${timeframe}&limit=${limit}`),
+    B() ? local.candles(symbol, timeframe, limit) : req<Candle[]>('GET', `/candles?symbol=${symbol}&timeframe=${timeframe}&limit=${limit}`),
 
-  bots: () => req<Bot[]>('GET', '/bots'),
-  bot: (id: string) => req<{ bot: Bot; trades: Trade[]; equity: EquityPoint[]; logs: BotLog[] }>('GET', `/bots/${id}`),
+  bots: () => (B() ? Promise.resolve([] as Bot[]) : req<Bot[]>('GET', '/bots')),
+  bot: (id: string) => (B() ? noBots() : req<{ bot: Bot; trades: Trade[]; equity: EquityPoint[]; logs: BotLog[] }>('GET', `/bots/${id}`)),
   createBot: (body: { strategyId: string; mode: BotMode; name?: string; paper?: { initialCapital?: number }; confirm?: string }) =>
-    req<Bot>('POST', '/bots', body),
-  startBot: (id: string) => req<Bot>('POST', `/bots/${id}/start`),
-  stopBot: (id: string) => req<Bot>('POST', `/bots/${id}/stop`),
-  closePosition: (id: string, symbol?: string) => req<Bot>('POST', `/bots/${id}/close-position`, symbol ? { symbol } : {}),
-  stopAll: () => req('POST', '/bots/stop-all'),
-  deleteBot: (id: string) => req('DELETE', `/bots/${id}`),
+    B() ? noBots() : req<Bot>('POST', '/bots', body),
+  startBot: (id: string) => (B() ? noBots() : req<Bot>('POST', `/bots/${id}/start`)),
+  stopBot: (id: string) => (B() ? noBots() : req<Bot>('POST', `/bots/${id}/stop`)),
+  closePosition: (id: string, symbol?: string) => (B() ? noBots() : req<Bot>('POST', `/bots/${id}/close-position`, symbol ? { symbol } : {})),
+  stopAll: () => (B() ? noBots() : req('POST', '/bots/stop-all')),
+  deleteBot: (id: string) => (B() ? noBots() : req('DELETE', `/bots/${id}`)),
 };

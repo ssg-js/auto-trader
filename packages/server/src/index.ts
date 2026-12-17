@@ -2,22 +2,19 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import {
-  blockingIssues,
   INDICATORS,
-  isMultiSymbol,
-  runPortfolioBacktest,
   strategyTemplates,
-  syntheticCandles,
-  TIMEFRAME_MS,
   TIMEFRAMES,
-  uid,
+  prepareStrategySave,
   validateStrategy,
+  runBacktestJob,
+  type BacktestRequest,
   type Candle,
   type Strategy,
   type Timeframe,
 } from '@auto-trader/core';
-import { fetchKlineRange, fetchKlines } from './binance/rest';
-import { mapLimit, resolveUniverse } from './binance/universe';
+import { fetchKlineRange, fetchKlines, marketData } from './binance/rest';
+import { resolveUniverse } from './binance/universe';
 import { BotManager, LIVE_CONFIRM_PHRASE, type CreateBotInput } from './bots/manager';
 import { config } from './config';
 import { Store } from './store';
@@ -61,13 +58,7 @@ app.get('/api/meta', async () => ({
 // ───────── 시세 ─────────
 const candleCache = new Map<string, { at: number; data: Candle[] }>();
 
-const seedOf = (s: string) => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
-
-async function loadCandles(q: { symbol: string; timeframe: Timeframe; from: number; to: number; source?: string }): Promise<Candle[]> {
-  if (q.source === 'synthetic') {
-    const n = Math.min(20_000, Math.max(50, Math.floor((q.to - q.from) / TIMEFRAME_MS[q.timeframe])));
-    return syntheticCandles(n, q.timeframe, seedOf(q.symbol), 10 + (seedOf(q.symbol) % 1000));
-  }
+async function loadCandles(q: { symbol: string; timeframe: Timeframe; from: number; to: number }): Promise<Candle[]> {
   const key = `${q.symbol}:${q.timeframe}:${q.from}:${q.to}`;
   const hit = candleCache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.data;
@@ -90,19 +81,8 @@ app.get('/api/strategies/:id', async (req, reply) => {
 });
 
 function saveStrategy(input: Strategy, id?: string) {
-  const prev = id ? store.getStrategy(id) : undefined;
-  const now = Date.now();
-  const s: Strategy = {
-    ...input,
-    id: prev?.id ?? input.id ?? uid('s'),
-    version: (prev?.version ?? 0) + 1,
-    createdAt: prev?.createdAt ?? now,
-    updatedAt: now,
-  };
-  const issues = validateStrategy(s);
-  const errors = blockingIssues(issues);
-  if (errors.length) throw Object.assign(new Error(errors.map((e) => e.message).join(', ')), { statusCode: 422 });
-  return { strategy: store.putStrategy(s), warnings: issues.filter((i) => !errors.includes(i)) };
+  const { strategy, warnings } = prepareStrategySave(input, id ? store.getStrategy(id) : undefined);
+  return { strategy: store.putStrategy(strategy), warnings };
 }
 
 app.post('/api/strategies', async (req) => saveStrategy(req.body as Strategy));
@@ -121,62 +101,20 @@ app.post('/api/universe', async (req) => {
 });
 
 // ───────── 백테스트 ─────────
-const MAX_BACKTEST_SYMBOLS = 200;
 /** 최근 백테스트의 캔들 (종목별 차트를 나중에 불러오기 위해) */
 const runs = new Map<string, Record<string, Candle[]>>();
 
 app.post('/api/backtest', async (req) => {
-  const body = req.body as {
-    strategy?: Strategy;
-    strategyId?: string;
-    from: number;
-    to: number;
-    source?: 'binance' | 'synthetic';
-    config?: { initialCapital?: number; feeRate?: number; slippagePct?: number };
-  };
+  const body = req.body as BacktestRequest & { strategy?: Strategy; strategyId?: string };
   const strategy = body.strategy ?? (body.strategyId ? store.getStrategy(body.strategyId) : undefined);
   if (!strategy) throw new Error('전략이 필요합니다');
-  const errors = blockingIssues(validateStrategy(strategy));
-  if (errors.length) throw new Error(errors.map((e) => e.message).join(', '));
-
-  // 대상 종목 (합성 데이터 + 전체 모드는 가짜 종목 이름)
-  let symbols: string[];
-  if (body.source === 'synthetic' && strategy.universe?.mode === 'all') {
-    const n = Math.min(strategy.universe.maxSymbols ?? 100, 30);
-    symbols = Array.from({ length: n }, (_, i) => `SYN${String(i + 1).padStart(2, '0')}USDT`);
-  } else if (body.source === 'synthetic') {
-    symbols = (await resolveUniverse(strategy).catch(() => null))?.map((u) => u.symbol) ?? [strategy.symbol];
-    if (strategy.universe?.mode === 'list') symbols = strategy.universe.symbols ?? symbols;
-  } else {
-    symbols = (await resolveUniverse(strategy)).map((u) => u.symbol);
-  }
-  if (symbols.length > MAX_BACKTEST_SYMBOLS) symbols = symbols.slice(0, MAX_BACKTEST_SYMBOLS);
-
-  const results = await mapLimit(symbols, 6, (symbol) =>
-    loadCandles({ symbol, timeframe: strategy.timeframe, from: body.from, to: body.to, source: body.source }),
-  );
-  const data: Record<string, Candle[]> = {};
-  const failed: string[] = [];
-  symbols.forEach((sym, i) => {
-    const r = results[i];
-    if (r.status === 'fulfilled' && r.value.length >= 2) data[sym] = r.value;
-    else failed.push(sym);
+  const { data, ...res } = await runBacktestJob(strategy, body, {
+    market: marketData('mainnet'),
+    loadCandles: (symbol) => loadCandles({ symbol, timeframe: strategy.timeframe, from: body.from, to: body.to }),
   });
-  if (!Object.keys(data).length) {
-    const first = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
-    throw new Error(first?.reason?.message ?? '해당 기간의 캔들 데이터가 없습니다');
-  }
-
-  const result = runPortfolioBacktest(strategy, data, body.config);
-  const runId = uid('bt');
-  runs.set(runId, data);
+  runs.set(res.runId, data);
   while (runs.size > 5) runs.delete(runs.keys().next().value!);
-
-  // 처음 보여줄 차트: 단일이면 그 종목, 여러 종목이면 손익이 가장 큰 종목
-  const top = isMultiSymbol(strategy)
-    ? [...result.perSymbol].sort((a, b) => b.trades - a.trades || Math.abs(b.pnl) - Math.abs(a.pnl))[0]?.symbol
-    : result.symbols[0];
-  return { runId, result, chartSymbol: top, candles: data[top] ?? [], failed };
+  return res;
 });
 
 app.get('/api/backtest/:runId/candles', async (req, reply) => {

@@ -11,6 +11,7 @@
     "dev:server": "npm run dev -w @auto-trader/server",
     "dev:web": "npm run dev -w @auto-trader/web",
     "build:web": "npm run build -w @auto-trader/web",
+    "build:vercel": "VITE_STANDALONE=1 npm run build -w @auto-trader/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test -w @auto-trader/core"
   },

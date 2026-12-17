@@ -21,7 +21,12 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
 ```
 
 - **판단 로직은 하나.** 백테스트·모의투자·실전 모두 `core` 의 `decideOnClose` / `checkRiskExit` 를 쓴다. 모드별 차이는 Broker(주문을 어디로 보내느냐)뿐. 매매 로직을 고칠 땐 core 만 고친다.
-- **Binance 호출은 서버에만** (`packages/server/src/binance/`). 웹은 `packages/web/src/api.ts` 로 우리 서버만 부른다 — API 키를 클라이언트에 두지 않기 위해.
+- **API 키가 필요한 Binance 호출(주문·잔고)은 서버에만** (`packages/server/src/binance/`). 웹은 `packages/web/src/api.ts` 를 거친다 — API 키를 클라이언트에 두지 않기 위해.
+  - 예외: 공개 시세(캔들·종목 목록, 키 불필요)는 `core/src/market.ts` 에 있고 서버와 브라우저 모드가 같이 쓴다. 요청 함수만 주입(서버: api.binance.com + 재시도, 브라우저: data-api.binance.vision).
+- **두 가지 동작 방식** (`connection.browserMode`):
+  - 서버 모드: 우리 서버(`/api`)에 연결. 봇(모의/실전) 포함 전체 기능.
+  - 브라우저 모드: `VITE_STANDALONE=1` 빌드 + 설정에 서버 주소 없음. 전략은 localStorage, 백테스트는 브라우저에서 core 로 실행 (`web/src/local/backend.ts`). 봇은 안 됨(안내 화면).
+  - 백테스트 실행 흐름(종목 고르기→캔들→계산)은 `core` 의 `runBacktestJob`, 전략 저장 전 처리는 `prepareStrategySave` — 두 모드가 같은 코드.
 - 전략은 순수 JSON (`core/src/types.ts` 의 `Strategy`). 블록 종류: group(AND/OR/NOT) · condition · pattern(캔들) · sequence(단계). 새 지표는 `core/src/indicators.ts` 에 정의 + 계산만 추가하면 UI 에 자동 반영.
 - 체결 모델: 봉 마감에 판단 → 다음 봉 시가 체결(미래 참조 없음). 손절·익절은 봉 내부 고가/저가, 같은 봉에서 둘 다면 손절 우선.
 
@@ -36,6 +41,12 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
 
 `LIVE_TRADING_ENABLED=false` 기본, `BINANCE_TESTNET=true` 기본, `MAX_ORDER_QUOTE` 주문 상한, 실전은 손절 필수 + 확인 문구, 봇은 생성 시점 전략 스냅샷으로 동작, 실전 숏은 미지원(현물 계정).
 
+## 배포
+
+- 웹: Vercel (저장소 루트 `vercel.json`, `npm run build:vercel` → `packages/web/dist`). 브라우저 모드로 동작하므로 서버 없이 백테스트까지 됨.
+- 모바일: 같은 주소를 휴대폰 브라우저로 열고 "홈 화면에 추가" 하면 앱처럼 실행 (PWA, `web/public/manifest.webmanifest` + 아이콘). 네이티브 앱은 Capacitor.
+- 매매 서버(봇)는 상시 실행이 필요해 Vercel(서버리스)에 올리지 않는다. 필요해지면 별도 서버에 띄우고 설정 화면에서 주소 연결.
+
 ## 명령어
 
 ```bash
@@ -43,4 +54,5 @@ npm install
 npm run dev          # 서버 :8787 + 웹 :5173
 npm test             # core 테스트
 npm run typecheck
+npm run build:vercel # 브라우저 모드 빌드 (Vercel 과 같은 결과물)
 ```

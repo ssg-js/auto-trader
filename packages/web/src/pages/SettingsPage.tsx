@@ -1,12 +1,49 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { Strategy } from '@auto-trader/core';
 import { api, connection } from '../api';
+import { Help } from '../components/Help';
 import { useMeta } from '../hooks';
+
+const standaloneBuild = import.meta.env.VITE_STANDALONE === '1';
 
 export function SettingsPage() {
   const meta = useMeta();
   const [url, setUrl] = useState(connection.serverUrl);
   const [token, setToken] = useState(connection.token);
   const [status, setStatus] = useState<string>();
+  const [backupMsg, setBackupMsg] = useState<string>();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const exportBackup = async () => {
+    const list = await api.strategies();
+    const blob = new Blob([JSON.stringify({ kind: 'auto-trader-strategies', exportedAt: Date.now(), strategies: list }, null, 2)], {
+      type: 'application/json',
+    });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `auto-trader-전략-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    setBackupMsg(`전략 ${list.length}개를 파일로 저장했습니다`);
+  };
+
+  const importBackup = async (file: File) => {
+    try {
+      const json = JSON.parse(await file.text());
+      const list: Strategy[] = Array.isArray(json) ? json : (json.strategies ?? []);
+      if (!list.length) throw new Error('파일에 전략이 없습니다');
+      const n = await api.importStrategies(list);
+      setBackupMsg(`전략 ${n}개를 가져왔습니다 (같은 전략은 덮어씀)`);
+    } catch (e) {
+      setBackupMsg(`가져오기 실패: ${(e as Error).message}`);
+    }
+  };
+
+  const disconnect = () => {
+    connection.serverUrl = '';
+    connection.token = '';
+    window.location.reload();
+  };
 
   const save = async () => {
     connection.serverUrl = url;
@@ -26,13 +63,66 @@ export function SettingsPage() {
         <h1>설정</h1>
       </header>
 
+      {standaloneBuild && (
+        <section className="card">
+          <h3>
+            동작 방식: {connection.browserMode ? '브라우저 모드' : '서버 연결됨'} <Help topic="browserMode" />
+          </h3>
+          <p className="muted small">
+            {connection.browserMode
+              ? '서버 없이 이 브라우저 안에서 전략 저장과 백테스트를 합니다. 모의투자·실전 봇을 쓰려면 아래에 매매 서버 주소를 넣으세요.'
+              : `매매 서버(${connection.serverUrl})에 연결돼 있습니다. 전략은 서버에 저장됩니다.`}
+          </p>
+          {!connection.browserMode && (
+            <div className="row-end">
+              <button className="btn" onClick={disconnect}>
+                서버 연결 끊고 브라우저 모드로
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="card">
+        <h3>전략 백업</h3>
+        <p className="muted small">
+          {connection.browserMode
+            ? '브라우저 모드에서는 전략이 이 기기에만 저장됩니다. 파일로 받아 두면 다른 기기나 서버로 옮길 수 있습니다.'
+            : '지금 연결된 곳의 전략을 파일로 받거나, 파일의 전략을 가져옵니다.'}
+        </p>
+        <div className="row-end">
+          {backupMsg && <span className="small muted">{backupMsg}</span>}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) importBackup(f);
+              e.target.value = '';
+            }}
+          />
+          <button className="btn" onClick={() => fileRef.current?.click()}>
+            파일에서 가져오기
+          </button>
+          <button className="btn primary" onClick={exportBackup}>
+            파일로 내보내기
+          </button>
+        </div>
+      </section>
+
       <section className="card">
         <h3>서버 연결</h3>
-        <p className="muted small">웹(개발)은 비워두면 됩니다. 모바일 앱에서는 매매 서버 주소를 입력하세요 (예: https://trader.example.com).</p>
+        <p className="muted small">
+          {standaloneBuild
+            ? '(선택) 매매 서버가 있으면 주소를 넣으세요. 비워 두면 브라우저 모드로 동작합니다.'
+            : '웹(개발)은 비워두면 됩니다. 모바일 앱에서는 매매 서버 주소를 입력하세요 (예: https://trader.example.com).'}
+        </p>
         <div className="form-grid">
           <label className="span2">
             서버 주소
-            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="(같은 origin)" />
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={standaloneBuild ? "https://내-매매-서버-주소" : "(같은 origin)"} />
           </label>
           <label className="span2">
             APP_TOKEN
@@ -47,7 +137,7 @@ export function SettingsPage() {
         </div>
       </section>
 
-      {meta && (
+      {meta && meta.mode !== 'browser' && (
         <section className="card">
           <h3>실전 매매 상태 (서버 설정)</h3>
           <table className="table kv">
