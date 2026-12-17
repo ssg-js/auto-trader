@@ -44,6 +44,7 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
 ## 배포
 
 - 웹: Vercel (저장소 루트 `vercel.json`, `npm run build:vercel` → `packages/web/dist`). 브라우저 모드로 동작하므로 서버 없이 백테스트까지 됨.
+  - 주소: https://auto-trader-rust.vercel.app (프로젝트 park-jinseongs-projects/auto-trader). 배포: `npx vercel@latest deploy --prod` (전역 CLI 43 은 너무 오래돼 거부됨). 업로드 제외 목록은 `.vercelignore`.
 - 모바일: 같은 주소를 휴대폰 브라우저로 열고 "홈 화면에 추가" 하면 앱처럼 실행 (PWA, `web/public/manifest.webmanifest` + 아이콘). 네이티브 앱은 Capacitor.
 - 매매 서버(봇)는 상시 실행이 필요해 Vercel(서버리스)에 올리지 않는다. 필요해지면 별도 서버에 띄우고 설정 화면에서 주소 연결.
 
