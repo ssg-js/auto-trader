@@ -71,6 +71,15 @@ npm run typecheck
 브라우저에서 http://localhost:5173 → 템플릿으로 전략 생성 → 백테스트 → 모의투자.
 같은 Wi-Fi 의 휴대폰에서 `http://<PC IP>:5173` 으로도 접속됩니다.
 
+### 웹 배포 (Vercel)
+
+https://auto-trader-rust.vercel.app — `master` 에 push 하면 자동으로 다시 배포됩니다.
+
+- 서버 없이 **브라우저 모드**로 동작: 전략은 이 기기 브라우저에 저장, 백테스트는 브라우저에서 계산 (시세는 Binance 공개 주소에서 키 없이 조회)
+- 모의투자·실전 봇은 매매 서버가 필요 — 설정 화면에서 서버 주소를 넣으면 서버 모드로 바뀜
+- 휴대폰: 주소를 열고 "홈 화면에 추가" 하면 앱처럼 실행 (PWA)
+- 로컬에서 같은 결과물 만들기: `npm run build:vercel`
+
 ### 모바일 앱 (iOS / Android)
 
 같은 React 코드를 [Capacitor](https://capacitorjs.com) 로 감쌉니다.
