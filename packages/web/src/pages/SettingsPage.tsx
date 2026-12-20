@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { Strategy } from '@auto-trader/core';
 import { api, connection } from '../api';
 import { Help } from '../components/Help';
+import { SyncCard } from '../components/SyncCard';
 import { useMeta } from '../hooks';
 
 const standaloneBuild = import.meta.env.VITE_STANDALONE === '1';
@@ -83,11 +84,13 @@ export function SettingsPage() {
         </section>
       )}
 
+      {connection.browserMode && <SyncCard />}
+
       <section className="card">
         <h3>전략 백업</h3>
         <p className="muted small">
           {connection.browserMode
-            ? '브라우저 모드에서는 전략이 이 기기에만 저장됩니다. 파일로 받아 두면 다른 기기나 서버로 옮길 수 있습니다.'
+            ? '브라우저 모드에서는 전략이 이 기기에 저장됩니다 (동기화를 켜면 다른 기기와도 맞춰짐). 파일로 받아 두면 언제든 되돌리거나 서버로 옮길 수 있습니다.'
             : '지금 연결된 곳의 전략을 파일로 받거나, 파일의 전략을 가져옵니다.'}
         </p>
         <div className="row-end">

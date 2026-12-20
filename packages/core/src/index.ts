@@ -9,3 +9,4 @@ export * from './synthetic';
 export * from './explain';
 export * from './tree';
 export * from './market';
+export * from './sync';

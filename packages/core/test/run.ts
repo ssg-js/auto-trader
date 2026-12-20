@@ -25,7 +25,13 @@ import {
   syntheticCandles,
   val,
   validateStrategy,
+  mergeSync,
+  generateSyncCode,
+  isValidSyncCode,
+  normalizeSyncCode,
+  formatSyncCode,
   type Candle,
+  type Strategy,
 } from '../src/index';
 
 const tests: [string, () => void][] = [];
@@ -387,6 +393,41 @@ test('계산식은 상향 돌파(직전 봉 비교)에도 적용', () => {
 });
 
 let failed = 0;
+test('기기 간 동기화: 합치기 규칙', () => {
+  const now = Date.now();
+  const st = (id: string, updatedAt: number, name = id, version = 1): Strategy => ({ ...newStrategy(), id, name, updatedAt, version });
+  // 같은 전략: 나중에 저장한 쪽이 이김 (기기 A 가 더 최근)
+  const phone = { strategies: [st('a', now - 100, '폰'), st('b', now - 50)], deleted: {} };
+  const pc = { strategies: [st('a', now - 10, 'PC'), st('c', now - 5)], deleted: {} };
+  const m = mergeSync(phone, pc, now);
+  assert.deepEqual(m.strategies.map((s) => s.id).sort(), ['a', 'b', 'c']);
+  assert.equal(m.strategies.find((s) => s.id === 'a')!.name, 'PC');
+  // 순서 바꿔도 같은 결과
+  assert.equal(mergeSync(pc, phone, now).strategies.find((s) => s.id === 'a')!.name, 'PC');
+  // 시각이 같으면 version 큰 쪽
+  assert.equal(mergeSync({ strategies: [st('x', 5, 'v1', 1)] }, { strategies: [st('x', 5, 'v2', 2)] }, now).strategies[0].name, 'v2');
+  // 지운 기록이 마지막 저장보다 늦으면 지워짐, 이르면(지운 뒤 다시 저장) 살아남음
+  assert.equal(mergeSync(pc, { strategies: [], deleted: { c: now - 1 } }, now).strategies.some((s) => s.id === 'c'), false);
+  assert.equal(mergeSync(pc, { strategies: [], deleted: { c: now - 1000 } }, now).strategies.some((s) => s.id === 'c'), true);
+  // 지운 기록은 양쪽 중 늦은 시각, 180일 지난 기록은 정리
+  const d = mergeSync({ deleted: { q: now - 10, old: now - 200 * 864e5 } }, { deleted: { q: now - 5 } }, now).deleted;
+  assert.deepEqual(d, { q: now - 5 });
+  // 이상한 입력은 무시
+  assert.deepEqual(mergeSync(null, { strategies: [null as unknown as Strategy, { id: 1 } as unknown as Strategy] }, now).strategies, []);
+});
+
+test('기기 간 동기화: 코드 형식', () => {
+  const code = generateSyncCode();
+  assert.equal(code.length, 16);
+  assert.ok(isValidSyncCode(code));
+  assert.ok(isValidSyncCode(formatSyncCode(code).toLowerCase())); // 하이픈·소문자도 같은 코드
+  assert.equal(normalizeSyncCode(formatSyncCode(code)), code);
+  assert.equal(formatSyncCode('ABCDEFGHJKLMNPQR'), 'ABCD-EFGH-JKLM-NPQR');
+  assert.equal(isValidSyncCode('ABCD-EFGH-JKLM-NPQ0'), false); // 0 은 쓰지 않는 글자
+  assert.equal(isValidSyncCode('ABCD'), false);
+  assert.notEqual(generateSyncCode(), generateSyncCode());
+});
+
 for (const [name, fn] of tests) {
   try {
     fn();

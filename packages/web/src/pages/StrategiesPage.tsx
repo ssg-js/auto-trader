@@ -2,12 +2,15 @@ import { describeRule, describeUniverse, uid, varNames, type Strategy } from '@a
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { StrategyHelp } from '../components/Help';
+import { SyncBadge } from '../components/SyncBadge';
 import { useAsync, useMeta } from '../hooks';
+import { useOnSyncedChange } from '../local/sync';
 
 export function StrategiesPage() {
   const meta = useMeta();
   const nav = useNavigate();
   const { data, error, loading, reload } = useAsync(api.strategies);
+  useOnSyncedChange(reload); // 다른 기기에서 바뀐 내용이 들어오면 목록 새로고침
 
   const fromTemplate = async (t: Strategy) => {
     const { strategy } = await api.saveStrategy({ ...structuredClone(t), id: uid('s') }, true);
@@ -20,6 +23,7 @@ export function StrategiesPage() {
         <div>
           <h1>전략</h1>
           <p className="muted">블록을 조립해 매수·매도 조건을 만들고, 백테스트 → 모의투자 → 실전 순서로 검증하세요.</p>
+          <SyncBadge />
         </div>
         <Link to="/strategies/new" className="btn primary">
           + 새 전략

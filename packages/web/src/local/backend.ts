@@ -1,3 +1,4 @@
+import { localDb, syncEnabled, syncQuietly } from './sync';
 import {
   createMarketData,
   INDICATORS,
@@ -16,11 +17,11 @@ import {
  *  - 전략: 이 기기의 localStorage 에 저장
  *  - 백테스트: core 엔진을 브라우저에서 그대로 실행 (서버와 같은 코드)
  *  - 시세: Binance 공개 시세 주소(data-api.binance.vision, 키 불필요)를 직접 호출
+ *  - 동기화 코드를 켜면 저장할 때마다 /api/sync 로 다른 기기와 맞춤 (./sync.ts)
  * API 키·주문은 전혀 다루지 않는다. 모의투자·실전 봇은 계속 켜져 있어야 하므로 매매 서버가 필요.
  */
 
 const BINANCE_PUBLIC = 'https://data-api.binance.vision';
-const LS_STRATEGIES = 'at.local.strategies';
 
 export const BROWSER_MODE_BOTS_MSG = '모의투자·실전 봇은 매매 서버가 있어야 합니다. 설정에서 서버 주소를 연결하세요.';
 
@@ -43,24 +44,14 @@ async function getJson<T>(path: string): Promise<T> {
 
 const market = createMarketData(getJson);
 
-// ───────── 전략 저장 (localStorage) ─────────
+// ───────── 전략 저장 (localStorage, ./sync.ts 의 localDb) ─────────
 
-function readAll(): Record<string, Strategy> {
-  try {
-    return JSON.parse(localStorage.getItem(LS_STRATEGIES) ?? '{}');
-  } catch {
-    return {};
-  }
-}
-function writeAll(db: Record<string, Strategy>) {
-  try {
-    localStorage.setItem(LS_STRATEGIES, JSON.stringify(db));
-  } catch (e) {
-    throw new Error(`브라우저 저장 공간에 저장하지 못했습니다: ${(e as Error).message}`);
-  }
-}
+const readAll = localDb.all;
+const writeAll = localDb.write;
 
 const delay = <T>(v: T) => Promise.resolve(v);
+/** 화면을 오래 붙잡지 않게: 동기화를 최대 3초만 기다리고 (그 뒤엔 백그라운드로 계속) 이 기기 데이터로 진행 */
+const syncBeforeRead = () => Promise.race([syncQuietly(), new Promise((r) => setTimeout(r, 3000))]);
 
 // ───────── 캔들 캐시 (같은 기간 반복 백테스트 빠르게) ─────────
 const candleCache = new Map<string, { at: number; data: Candle[] }>();
@@ -85,8 +76,12 @@ export const local = {
       live: { enabled: false, testnet: true, hasKeys: false, maxOrderQuote: 0, confirmPhrase: '' },
     }),
 
-  strategies: () => delay(Object.values(readAll()).sort((a, b) => b.updatedAt - a.updatedAt)),
+  strategies: async () => {
+    if (syncEnabled()) await syncBeforeRead(); // 다른 기기에서 바꾼 것 먼저 받아오기 (실패하면 이 기기 것으로)
+    return Object.values(readAll()).sort((a, b) => b.updatedAt - a.updatedAt);
+  },
   strategy: async (id: string) => {
+    if (syncEnabled()) await syncBeforeRead();
     const s = readAll()[id];
     if (!s) throw new Error('not found');
     return s;
@@ -96,20 +91,26 @@ export const local = {
     const res = prepareStrategySave(input, isNew ? undefined : db[input.id]);
     db[res.strategy.id] = res.strategy;
     writeAll(db);
+    syncQuietly();
     return res;
   },
   deleteStrategy: async (id: string) => {
     const db = readAll();
     delete db[id];
     writeAll(db);
+    localDb.markDeleted(id);
+    syncQuietly();
     return { ok: true };
   },
-  /** 백업 파일에서 가져오기: 같은 id 는 덮어씀 */
+  /** 백업 파일에서 가져오기: 같은 id 는 덮어씀 (가져온 시각을 마지막 저장으로 — 동기화 때 다른 기기 것보다 우선) */
   importStrategies: async (list: Strategy[]) => {
     const db = readAll();
-    for (const s of list) if (s?.id && s.entry) db[s.id] = s;
+    const now = Date.now();
+    const ok = list.filter((s) => s?.id && s.entry);
+    for (const s of ok) db[s.id] = { ...s, updatedAt: now };
     writeAll(db);
-    return list.length;
+    syncQuietly();
+    return ok.length;
   },
 
   backtest: async (body: BacktestRequest & { strategy?: Strategy; strategyId?: string }) => {
