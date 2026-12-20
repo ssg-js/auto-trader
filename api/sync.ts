@@ -1,4 +1,4 @@
-import { isValidSyncCode, mergeSync, normalizeSyncCode, type SyncData } from '../packages/core/src/sync';
+import { isValidSyncCode, mergeSync, normalizeSyncCode, type SyncData } from '../packages/core/src/sync.js';
 
 /**
  * POST /api/sync — 기기 간 전략 동기화 (Vercel 함수, 브라우저 모드 전용)
