@@ -6,7 +6,12 @@ Binance 자동매매 서비스. 블록형 전략 빌더 + 백테스트 → 모�
 ## 개발 방식
 
 - **먼저 끝까지 구현하고, 써 보면서 고치는 방식.** 요청을 받으면 질문으로 멈추기보다 합리적인 기본값으로 구현하고, 정한 값은 결과 보고에 밝힌다.
-- **작업이 끝나면 항상 커밋까지 한다.** 묻지 않는다. 원격(`origin` = github.com/ssg-js/auto-trader)에도 push 한다.
+- **작업은 브랜치 → PR → 병합.** `master` 에 직접 커밋·push 하지 않는다. 묻지 않고 끝까지 진행한다.
+  1. `master` 최신으로 받은 뒤 작업 브랜치 생성 (`feat/…`, `fix/…`, `docs/…` 등 영어 짧은 이름)
+  2. 커밋 → 브랜치 push → `gh pr create` (제목·설명 한국어: 문제/원인, 변경 내용, 확인한 것)
+  3. PR 점검(Vercel 미리보기 등) 통과 확인 후 `gh pr merge --merge --delete-branch`, 로컬 `master` 로 돌아와 pull
+  4. `master` 병합 = 운영(Vercel) 자동 배포. 웹을 바꿨으면 배포 후 운영 주소에서 한 번 확인
+  - 원격: `origin` = github.com/ssg-js/auto-trader
   - 커밋 작성자: `park jinseong <likemath1997@gmail.com>` (이 저장소의 git config 에 설정돼 있음)
   - 커밋 메시지는 한국어. 첫 줄 요약 + 빈 줄 + 변경 내용 목록.
   - `.env`(API 키), `node_modules`, `packages/server/data/` 는 절대 커밋하지 않는다 (`.gitignore` 에 있음).
