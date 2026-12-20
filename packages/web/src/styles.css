@@ -116,9 +116,12 @@ code,
   border-radius: 8px;
   color: var(--muted);
 }
-.nav-item:hover {
-  background: var(--panel);
-  color: var(--text);
+/* 마우스가 있는 기기에서만 :hover — 휴대폰은 탭한 자리에 hover 가 남아(sticky hover) 이전 메뉴·버튼이 계속 밝게(굵게) 보임 */
+@media (hover: hover) {
+  .nav-item:hover {
+    background: var(--panel);
+    color: var(--text);
+  }
 }
 .nav-item.active {
   background: var(--panel-2);
@@ -287,8 +290,10 @@ code,
   cursor: pointer;
   white-space: nowrap;
 }
-.btn:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.25);
+@media (hover: hover) {
+  .btn:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.25);
+  }
 }
 .btn:disabled {
   opacity: 0.45;
@@ -326,8 +331,10 @@ code,
   font-size: 12px;
   cursor: pointer;
 }
-.chip:hover:not(:disabled) {
-  color: var(--text);
+@media (hover: hover) {
+  .chip:hover:not(:disabled) {
+    color: var(--text);
+  }
 }
 .chip-warn {
   color: var(--warn);
@@ -451,8 +458,10 @@ textarea:focus {
   flex: 1;
   min-width: 200px;
 }
-.title-input:hover {
-  border-color: var(--line);
+@media (hover: hover) {
+  .title-input:hover {
+    border-color: var(--line);
+  }
 }
 textarea.json {
   width: 100%;
@@ -653,12 +662,16 @@ textarea.json {
   border-radius: 5px;
   font-size: 13px;
 }
-.icon:hover {
-  background: var(--line);
-  color: var(--text);
+@media (hover: hover) {
+  .icon:hover {
+    background: var(--line);
+    color: var(--text);
+  }
 }
-.icon.danger:hover {
-  color: var(--down);
+@media (hover: hover) {
+  .icon.danger:hover {
+    color: var(--down);
+  }
 }
 .badge {
   font-family: var(--mono);
@@ -962,8 +975,10 @@ textarea.json {
   font-weight: 600;
   min-width: 160px;
 }
-.step-label:hover {
-  border-color: var(--line);
+@media (hover: hover) {
+  .step-label:hover {
+    border-color: var(--line);
+  }
 }
 .step-arrow {
   color: var(--warn);
@@ -1056,8 +1071,10 @@ textarea.json {
   font: inherit;
   text-align: left;
 }
-.watch-item:hover {
-  background: var(--panel-2);
+@media (hover: hover) {
+  .watch-item:hover {
+    background: var(--panel-2);
+  }
 }
 .watch-item.sel {
   border-color: var(--line-2);
@@ -1112,9 +1129,11 @@ textarea.json {
   padding: 0;
   vertical-align: middle;
 }
-.qbtn:hover {
-  color: var(--accent);
-  border-color: var(--accent);
+@media (hover: hover) {
+  .qbtn:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
 }
 .lbl {
   display: inline-flex;
@@ -1333,9 +1352,11 @@ textarea.json {
   touch-action: none; /* 터치로 끌 때 화면이 스크롤되지 않게 */
   user-select: none;
 }
-.drag-handle:hover {
-  background: var(--line);
-  color: var(--text);
+@media (hover: hover) {
+  .drag-handle:hover {
+    background: var(--line);
+    color: var(--text);
+  }
 }
 .drag-handle.static {
   cursor: grabbing;
