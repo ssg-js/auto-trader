@@ -190,6 +190,7 @@ export function walkOperand(op: Operand, fn: (o: Operand) => void) {
     walkOperand(op.a, fn);
     walkOperand(op.b, fn);
   }
+  if (op.kind === 'stepRange' && op.of) walkOperand(op.of, fn);
 }
 
 /** 규칙 트리의 모든 조건 값 방문 */

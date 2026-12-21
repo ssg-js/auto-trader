@@ -66,8 +66,12 @@ export type Operand =
   | { kind: 'var'; varId: string }
   /** 단계 블록에서 step 번째(0부터) 단계가 충족된 그 캔들의 가격 */
   | { kind: 'stepCandle'; seqId: string; step: number; field: PriceField }
-  /** 단계 캔들 from 부터 to(없으면 지금 봉)까지 구간의 최고/최저 — 예) 두 바닥 사이 최고가 = 넥라인 */
-  | { kind: 'stepRange'; seqId: string; from: number; to?: number; field: PriceField; agg: 'max' | 'min' };
+  /**
+   * 단계 캔들 from 부터 to(없으면 지금 봉)까지 구간의 최고/최저 — 예) 두 바닥 사이 최고가 = 넥라인
+   *  - afterFrom: 시작 단계 캔들은 빼고 그 다음 봉부터 (예: 상승 장악형 "다음" 캔들들 중 최저가 = 두 번째 바닥)
+   *  - of: 가격 대신 이 값(지표 등)을 봉마다 계산해 최고/최저 (예: 구간 중 RSI 최저값). 있으면 field 는 무시
+   */
+  | { kind: 'stepRange'; seqId: string; from: number; to?: number; afterFrom?: boolean; field?: PriceField; of?: Operand; agg: 'max' | 'min' };
 
 /** 이름 붙인 계산값. 조건·손절·익절 어디서든 { kind:'var' } 로 다시 쓴다 */
 export interface Variable {

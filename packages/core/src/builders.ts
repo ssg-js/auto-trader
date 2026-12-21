@@ -119,117 +119,88 @@ export function strategyTemplates(): Strategy[] {
   ];
 }
 
-const GUIDE_LONG = `RSI가 30 아래로 내려가면 "많이 팔렸으니 곧 오른다"고 바로 사기 쉽지만, 실제로는 거기서 더 빠지는 경우가 많습니다. 이 전략은 RSI를 "지금 지켜볼 만한 자리인가"를 거르는 필터로만 쓰고, 진짜 진입은 캔들 모양과 볼린저 밴드로 방향이 바뀌는 걸 두 번 확인한 뒤에 합니다. 데이 트레이더 로스 카메론의 방식으로 소개된 RSI 쌍바닥 매매법을 블록으로 옮긴 것입니다.
+const GUIDE_LONG = `RSI가 30 아래로 내려가면 "많이 팔렸으니 곧 오른다"고 바로 사기 쉽지만, 실제로는 거기서 더 빠지는 경우가 많습니다. 이 전략은 RSI 30 아래를 "지켜볼 자리"로만 쓰고, 바닥이 두 번 만들어지면서 파는 힘이 약해진 걸 확인한 뒤에 롱으로 들어갑니다. 데이 트레이더 로스 카메론의 방식으로 소개된 RSI 쌍바닥 매매법을 블록으로 옮긴 것입니다.
 
-① 첫 번째 바닥 (지켜볼 자리) — RSI가 30 아래이고, 하락 장악형이나 음봉 3개 연속이 나오면서 그 봉이 볼린저 밴드 하단 "밖"에서 끝납니다. 파는 힘이 평소보다 과하게 밀어붙였다는 뜻입니다. 아직 사지 않고 지켜보기만 합니다. (백테스트 차트의 노란 숫자 1)
+① 지켜볼 자리 — RSI 30~70(보통 구간)에서 음봉이 연달아 나오다가, 3번째 음봉이 끝났을 때 RSI가 30 아래로 내려갑니다. 아직 사지 않고 지켜보기만 합니다. (백테스트 차트의 노란 숫자 1)
 
-② 상승 장악형 — 바로 앞 음봉을 통째로 덮는 큰 양봉입니다. 내리던 힘이 일단 멈추고 사는 쪽이 들어오기 시작했다는 신호입니다. 하지만 이만큼 세게 빠진 뒤에는 보통 한 번 더 눌리기 때문에 여기서도 아직 사지 않습니다.
+② 첫 번째 바닥 + 상승 장악형 — 그 음봉부터 이어지는 캔들 중 가장 낮은 저가가 첫 번째 바닥입니다(변수 「첫 번째 바닥」). 그 뒤 상승 장악형(바로 앞 음봉의 몸통보다 큰 몸통의 양봉)이 나오고, 그 봉이 끝났을 때 RSI가 30 이상으로 올라와 있어야 합니다. 여기서도 아직 사지 않습니다.
 
-③ 두 번째 바닥 + 상승 장악형 → 진입 — 다시 눌린 바닥이 이번에는 볼린저 밴드 "안"에서 멈추고, 그 자리에서 상승 장악형이 나오면 그 양봉이 끝날 때 롱으로 들어갑니다. 두 번째 바닥이 첫 번째보다 높든 낮든 상관없습니다. 처음엔 밴드 밖까지 밀렸는데 이번엔 안에서 버텼다는 것, 즉 파는 힘이 약해졌다는 것이 핵심입니다.
+③ 두 번째 바닥 + 상승 장악형 → 진입 — 장악형 다음 캔들들이 한 번 더 눌리는데, 그동안 RSI가 30 아래로 다시 빠지지 않고 버텨야 합니다. 이때 가장 낮은 저가가 두 번째 바닥입니다(변수 「두 번째 바닥」). 두 번째 바닥 캔들의 다음다음 캔들부터 상승 장악형이 나오면 그 봉 종가에 롱으로 들어갑니다. (백테스트는 봉이 끝난 뒤 다음 봉 시가에 체결합니다)
 
-손절은 두 번째 바닥의 저가에 걸고(변수 「두 번째 바닥 저가」), 목표는 손절 폭의 3배로 잡습니다. 네 번 중 한 번만 맞아도 손해가 나지 않는 구조입니다 (수수료 제외).
+손절은 두 번째 바닥, 목표는 진입가에서 손절 폭(진입가 − 손절가)의 3배 위입니다. 네 번 중 한 번만 맞아도 손해가 나지 않는 구조입니다 (수수료 제외).
 
-이 템플릿에서 임의로 정한 값 (원래 설명에 없는 부분, 블록에서 바꿀 수 있음): ② 는 ① 이후 12봉 안에, ③ 은 ② 이후 24봉 안에 나와야 합니다. "두 번째 바닥이 밴드 안"은 장악형 양봉과 그 앞 음봉의 저가가 모두 하단 밴드 위에 있는 것으로 판정합니다.`;
+이 템플릿에서 임의로 정한 값 (원래 설명에 없는 부분, 블록에서 바꿀 수 있음): ② 는 ① 이후 24봉 안에, ③ 은 ② 이후 36봉 안에 나와야 하고, 넘기면 처음부터 다시 봅니다. 기다리는 중에 ① 이 새로 나오면 그 자리부터 다시 셉니다.`;
 
 const GUIDE_SHORT = `쌍바닥 전략을 위아래로 뒤집은 것입니다. RSI가 70 위로 올라갔다고 바로 팔지 않고, 꼭대기가 두 번 만들어지는 걸 확인한 뒤 숏(공매도)으로 들어갑니다.
 
-① 첫 번째 꼭대기 (지켜볼 자리) — RSI 70 위이고, 상승 장악형이나 양봉 3개 연속이 나오면서 그 봉이 볼린저 밴드 상단 "밖"에서 끝납니다. 사는 힘이 과하게 밀어 올렸다는 뜻입니다.
+① 지켜볼 자리 — RSI 30~70 에서 양봉이 연달아 나오다가 3번째 양봉이 끝났을 때 RSI가 70 위로 올라갑니다.
 
-② 하락 장악형 — 바로 앞 양봉을 통째로 덮는 큰 음봉. 오르던 힘이 일단 멈췄다는 신호입니다.
+② 첫 번째 꼭대기 + 하락 장악형 — 그 양봉부터 가장 높은 고가가 첫 번째 꼭대기. 그 뒤 하락 장악형(앞 양봉 몸통보다 큰 몸통의 음봉)이 나오고 그 봉 종가에서 RSI가 70 이하로 내려와 있어야 합니다.
 
-③ 두 번째 꼭대기 + 하락 장악형 → 진입 — 한 번 더 올라간 꼭대기가 이번엔 밴드 "안"에서 멈추고 하락 장악형이 나오면, 그 음봉이 끝날 때 숏으로 들어갑니다.
+③ 두 번째 꼭대기 + 하락 장악형 → 진입 — 장악형 다음 캔들들이 RSI 70 위로 다시 올라가지 않고 한 번 더 오른 꼭대기가 두 번째 꼭대기. 그 캔들의 다음다음 캔들부터 하락 장악형이 나오면 숏으로 들어갑니다.
 
-손절은 두 번째 꼭대기의 고가, 목표는 손절 폭의 3배. 숏은 아직 백테스트·모의투자에서만 실행됩니다 (실전은 선물 지원 후).
+손절은 두 번째 꼭대기, 목표는 손절 폭의 3배 아래. 숏은 아직 백테스트·모의투자에서만 실행됩니다 (실전은 선물 지원 후).
 
-이 템플릿에서 임의로 정한 값: ② 는 ① 이후 12봉, ③ 은 ② 이후 24봉 안. "밴드 안"은 장악형 음봉과 그 앞 양봉의 고가가 모두 상단 밴드 아래인 것으로 판정합니다.`;
+이 템플릿에서 임의로 정한 값: ② 는 ① 이후 24봉, ③ 은 ② 이후 36봉 안.`;
 
 /**
  * 로스 카메론 RSI 쌍바닥 / 쌍봉 (1시간봉)
- *  1단계: RSI 30 아래 + (하락 장악형 또는 음봉 3개 연속) + 종가가 볼린저 하단 밖  → 지켜볼 자리 (첫 번째 바닥)
- *  2단계: 상승 장악형 (내리던 힘이 멈춤)
- *  3단계: 두 번째 바닥이 밴드 안에서 버티고 + 상승 장악형  → 이 봉이 끝나면 진입
- *  손절: 두 번째 바닥 저가 (최근 2봉 최저가), 목표: 손절 폭의 3배
+ *  1단계: 음봉 3개 연속 — 앞 두 음봉은 RSI 30~70, 3번째 음봉 종가에서 RSI < 30  → 지켜볼 자리
+ *  2단계: 상승 장악형 + 그 봉 RSI ≥ 30   (1단계 캔들~이 캔들 중 최저가 = 첫 번째 바닥)
+ *  3단계: 상승 장악형, 단 2단계 다음 봉부터 지금까지 RSI 가 계속 30 이상이고
+ *         그 구간 최저가(두 번째 바닥)가 지금 봉과 직전 봉보다 낮음 = 두 번째 바닥의 다음다음 캔들 이후  → 진입
+ *  손절: 두 번째 바닥, 목표: 손절 폭의 3배
  * 숏은 전부 뒤집기.
  */
 export function rossCameronRsiTemplates(): Strategy[] {
-  const bb = (out: 'upper' | 'lower', offset = 0): Operand => ({ ...ind('BB', { period: 20, stdDev: 2 }, out), ...(offset ? { offset } : {}) });
-  const priceAt = (field: 'high' | 'low', offset = 0): Operand => ({ kind: 'price', field, ...(offset ? { offset } : {}) });
-  const lowVar = uid('v');
-  const highVar = uid('v');
+  return [rossCameron('long'), rossCameron('short')];
+}
 
-  const long = newStrategy({
-    name: 'RSI 쌍바닥 (로스 카메론) · 롱',
-    guide: GUIDE_LONG,
-    description: 'RSI 30↓ + 밴드 밖 첫 바닥 → 상승 장악형 → 밴드 안 두 번째 바닥에서 상승 장악형 시 진입. 손절 두 번째 바닥, 목표 3R',
-    timeframe: '1h',
-    side: 'long',
-    entry: {
-      rule: newGroup('AND', [
-        newSequence([
-          newStep(
-            [
-              newCondition(ind('RSI', { period: 14 }), '<', val(30)),
-              newGroup('OR', [newPattern('bearishEngulfing'), newPattern('bearish', 3)]),
-              newCondition(price('close'), '<', bb('lower')),
-            ],
-            undefined,
-            '첫 번째 바닥 (지켜볼 자리)',
-          ),
-          newStep([newPattern('bullishEngulfing')], 12, '상승 장악형'),
-          newStep(
-            [
-              newPattern('bullishEngulfing'),
-              newCondition(priceAt('low'), '>', bb('lower')),
-              newCondition(priceAt('low', 1), '>', bb('lower', 1)),
-            ],
-            24,
-            '두 번째 바닥 (밴드 안) + 상승 장악형',
-          ),
-        ]),
-      ]),
-      sizing: { type: 'percentOfEquity', value: 20 },
-    },
-    // 손절가를 변수로: 두 번째 바닥(장악형 양봉과 그 앞 음봉) 중 더 낮은 저가
-    variables: [{ id: lowVar, name: '두 번째 바닥 저가', value: ind('LOWEST', { period: 2 }) }],
-    exit: { rule: newGroup('OR', []), stopLossAt: { kind: 'var', varId: lowVar }, takeProfitRR: 3 },
-  });
+function rossCameron(side: 'long' | 'short'): Strategy {
+  const long = side === 'long';
+  const rsi = (offset = 0): Operand => ({ ...ind('RSI', { period: 14 }), ...(offset ? { offset } : {}) });
+  const px = (offset = 0): Operand => ({ kind: 'price', field: long ? 'low' : 'high', ...(offset ? { offset } : {}) });
+  const agg = long ? 'min' : 'max';
+  const inZone = (offset: number) => [newCondition(rsi(offset), '>=', val(30)), newCondition(rsi(offset), '<=', val(70))];
+  const run = newPattern(long ? 'bearish' : 'bullish', 3);
+  const engulf = () => newPattern(long ? 'bullishEngulfing' : 'bearishEngulfing');
 
-  const short = newStrategy({
-    name: 'RSI 쌍봉 (로스 카메론) · 숏',
-    guide: GUIDE_SHORT,
-    description: 'RSI 70↑ + 밴드 밖 첫 꼭대기 → 하락 장악형 → 밴드 안 두 번째 꼭대기에서 하락 장악형 시 진입. 손절 두 번째 꼭대기, 목표 3R',
+  const firstVar = uid('v');
+  const secondVar = uid('v');
+  const seq = newSequence([
+    newStep(
+      [run, ...inZone(2), ...inZone(1), newCondition(rsi(), long ? '<' : '>', val(long ? 30 : 70))],
+      undefined,
+      long ? '음봉 3개째에 RSI 30 아래로 (지켜볼 자리)' : '양봉 3개째에 RSI 70 위로 (지켜볼 자리)',
+    ),
+    newStep([engulf(), newCondition(rsi(), long ? '>=' : '<=', val(long ? 30 : 70))], 24, long ? '상승 장악형 + RSI 30 이상' : '하락 장악형 + RSI 70 이하'),
+    newStep([], 36, long ? '두 번째 바닥 뒤 상승 장악형 → 진입' : '두 번째 꼭대기 뒤 하락 장악형 → 진입'),
+  ]);
+  const stepRange = (extra: Partial<Extract<Operand, { kind: 'stepRange' }>>): Operand => ({ kind: 'stepRange', seqId: seq.id, from: 1, agg, ...extra });
+  seq.steps[2].rule.children = [
+    engulf(),
+    // 장악형 다음 봉부터 지금까지 RSI 가 30 아래로(숏: 70 위로) 빠진 적 없음
+    newCondition(stepRange({ afterFrom: true, of: rsi() }), long ? '>=' : '<=', val(long ? 30 : 70)),
+    // 두 번째 바닥이 지금 봉·직전 봉이 아님 = 바닥 캔들의 다음다음 캔들부터
+    newCondition({ kind: 'var', varId: secondVar }, long ? '<' : '>', { kind: 'calc', op: agg, a: px(1), b: px() }),
+  ];
+
+  const name = long ? '바닥' : '꼭대기';
+  return newStrategy({
+    name: long ? 'RSI 쌍바닥 (로스 카메론) · 롱' : 'RSI 쌍봉 (로스 카메론) · 숏',
+    guide: long ? GUIDE_LONG : GUIDE_SHORT,
+    description: long
+      ? '음봉 3개째 RSI 30↓ → 상승 장악형(RSI 30↑) → RSI 30 위에서 두 번째 바닥 후 상승 장악형 시 진입. 손절 두 번째 바닥, 목표 3R'
+      : '양봉 3개째 RSI 70↑ → 하락 장악형(RSI 70↓) → RSI 70 아래에서 두 번째 꼭대기 후 하락 장악형 시 진입. 손절 두 번째 꼭대기, 목표 3R',
     timeframe: '1h',
-    side: 'short',
-    entry: {
-      rule: newGroup('AND', [
-        newSequence([
-          newStep(
-            [
-              newCondition(ind('RSI', { period: 14 }), '>', val(70)),
-              newGroup('OR', [newPattern('bullishEngulfing'), newPattern('bullish', 3)]),
-              newCondition(price('close'), '>', bb('upper')),
-            ],
-            undefined,
-            '첫 번째 꼭대기 (지켜볼 자리)',
-          ),
-          newStep([newPattern('bearishEngulfing')], 12, '하락 장악형'),
-          newStep(
-            [
-              newPattern('bearishEngulfing'),
-              newCondition(priceAt('high'), '<', bb('upper')),
-              newCondition(priceAt('high', 1), '<', bb('upper', 1)),
-            ],
-            24,
-            '두 번째 꼭대기 (밴드 안) + 하락 장악형',
-          ),
-        ]),
-      ]),
-      sizing: { type: 'percentOfEquity', value: 20 },
-    },
-    variables: [{ id: highVar, name: '두 번째 꼭대기 고가', value: ind('HIGHEST', { period: 2 }) }],
-    exit: { rule: newGroup('OR', []), stopLossAt: { kind: 'var', varId: highVar }, takeProfitRR: 3 },
+    side,
+    entry: { rule: newGroup('AND', [seq]), sizing: { type: 'percentOfEquity', value: 20 } },
+    variables: [
+      { id: firstVar, name: `첫 번째 ${name}`, value: { kind: 'stepRange', seqId: seq.id, from: 0, to: 1, field: long ? 'low' : 'high', agg } },
+      { id: secondVar, name: `두 번째 ${name}`, value: stepRange({ afterFrom: true, field: long ? 'low' : 'high' }) },
+    ],
+    exit: { rule: newGroup('OR', []), stopLossAt: { kind: 'var', varId: secondVar }, takeProfitRR: 3 },
   });
-  return [long, short];
 }
 
 // ───────────────────────── 검증 ─────────────────────────

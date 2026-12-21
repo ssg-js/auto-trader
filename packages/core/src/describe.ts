@@ -47,7 +47,7 @@ export function describeOperand(op: Operand, vars: VarNames = {}): string {
     case 'stepCandle':
       return `${op.step + 1}단계 캔들 ${PRICE_LABEL[op.field]}`;
     case 'stepRange':
-      return `${op.from + 1}단계~${op.to === undefined ? '지금' : `${op.to + 1}단계`} ${op.agg === 'max' ? '최고' : '최저'} ${PRICE_LABEL[op.field]}`;
+      return `${op.from + 1}단계${op.afterFrom ? ' 다음 봉' : ''}~${op.to === undefined ? '지금' : `${op.to + 1}단계`} ${op.agg === 'max' ? '최고' : '최저'} ${op.of ? describeOperand(op.of, vars) : PRICE_LABEL[op.field ?? 'close']}`;
     case 'value':
       return String(op.value);
     case 'price':

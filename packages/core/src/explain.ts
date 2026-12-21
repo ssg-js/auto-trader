@@ -83,7 +83,7 @@ export function operandText(op: Operand, vars: Record<string, string> = VAR_NAME
     case 'stepCandle':
       return `${op.step + 1}단계가 나온 캔들의 ${PRICE[op.field]}`;
     case 'stepRange':
-      return `${op.from + 1}단계 캔들부터 ${op.to === undefined ? '지금' : `${op.to + 1}단계 캔들`}까지 가장 ${op.agg === 'max' ? '높은' : '낮은'} ${PRICE[op.field]}`;
+      return `${op.from + 1}단계 캔들${op.afterFrom ? ' 다음 봉' : ''}부터 ${op.to === undefined ? '지금' : `${op.to + 1}단계 캔들`}까지 가장 ${op.agg === 'max' ? '높은' : '낮은'} ${op.of ? operandText(op.of, vars) : PRICE[op.field ?? 'close']}`;
     case 'value':
       return op.value.toLocaleString('en-US');
     case 'price':
