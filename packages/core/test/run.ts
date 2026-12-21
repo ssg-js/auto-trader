@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {
   createContext,
+  decideOnClose,
+  IndicatorCache,
+  type EvalContext,
   ema,
   evalNode,
   ind,
@@ -243,6 +246,79 @@ test('로스 카메론 템플릿: 검증 통과, 합성 데이터 실행 + 손�
   }
 });
 
+test('로스 카메론 쌍바닥: 손으로 만든 캔들로 단계·바닥·손절·목표 확인', () => {
+  const [long] = rossCameronRsiTemplates();
+  const rows: [number, number, number, number][] = [];
+  const push = (o: number, h: number, l: number, c: number) => rows.push([o, h, l, c]);
+  const lastRsi = () => rsi(rows.map((x) => x[3]), 14).at(-1)!;
+  let p = 100;
+  for (let i = 0; i < 40; i++) {
+    const o = p;
+    p += i % 2 ? -0.4 : 0.6; // 지그재그 상승 (RSI 30~70)
+    push(o, Math.max(o, p) + 0.2, Math.min(o, p) - 0.2, p);
+  }
+  // 음봉을 RSI 가 30 아래로 갈 때까지 (3개 이상이어야 의미 있음)
+  let n = 0;
+  do push(p, p + 0.1, p - 1.2, (p -= 1)), n++;
+  while (lastRsi() >= 30);
+  assert.ok(n >= 3, `음봉 ${n}개`);
+  const watchAt = rows.length - 1;
+  push(p, p + 0.2, p - 2, p - 1); // 첫 번째 바닥
+  p -= 1;
+  push(p, p + 3.6, p - 0.1, p + 3.5); // 상승 장악형 (RSI 30 위로)
+  p += 3.5;
+  assert.ok(lastRsi() >= 30);
+  push(p, p + 0.5, p - 0.3, p + 0.3);
+  p += 0.3;
+  const second = p - 1.8;
+  push(p, p + 0.1, second, p - 1.2); // 두 번째 바닥
+  p -= 1.2;
+  push(p, p + 0.2, p - 0.4, p - 0.3); // 바닥 다음 캔들 (저가가 바닥보다 높음)
+  p -= 0.3;
+  push(p - 0.1, p + 2.5, p - 0.2, p + 2.4); // 다음다음 캔들: 상승 장악형 → 신호
+  const signalAt = rows.length - 1;
+  p += 2.4;
+  for (let i = 0; i < 30; i++) push(p, p + 1.2, p - 0.3, (p += 1));
+  const cs = ohlc(rows);
+  const r = runBacktest(long, cs, { feeRate: 0, slippagePct: 0 });
+  assert.equal(r.trades.length, 1);
+  const t = r.trades[0];
+  assert.equal(t.entryTime, cs[signalAt + 1].openTime);
+  assert.ok(watchAt < signalAt);
+  assert.equal(t.exitReason, 'takeProfit');
+  close(t.exitPrice, t.entryPrice + (t.entryPrice - second) * 3, 1e-6); // 손절 = 두 번째 바닥, 목표 3R
+
+  // 같은 모양인데 바닥 바로 다음 캔들이 장악형이면 진입하지 않음 (다음다음 캔들부터)
+  const early = rows.slice(0, signalAt - 1).concat([[rows[signalAt - 2][3] - 0.1, rows[signalAt - 2][3] + 2.5, rows[signalAt - 2][3] - 0.2, rows[signalAt - 2][3] + 2.4]]);
+  const r2 = runBacktest(long, ohlc(early), { feeRate: 0, slippagePct: 0 });
+  assert.equal(r2.trades.length + r2.skipped, 0);
+});
+
+test('단계 구간: 다음 봉부터 · 지표 값의 최저', () => {
+  const cs = ohlc([
+    [10, 11, 9, 10],
+    [10, 10, 5, 6], // 1단계 (저가 5)
+    [6, 8, 6, 7.5], // 2단계: 1단계 다음 봉부터 최저 저가 = 6
+  ]);
+  const seq = newSequence([newStep([newCondition(price('close'), '<', val(7))]), newStep([newCondition(price('close'), '>', val(7))])]);
+  const s = newStrategy({
+    entry: { rule: newGroup('AND', [seq]), sizing: { type: 'percentOfEquity', value: 10 } },
+    exit: { rule: newGroup('OR', []), stopLossAt: { kind: 'stepRange', seqId: seq.id, from: 0, afterFrom: true, field: 'low', agg: 'min' } },
+  });
+  assert.equal(validateStrategy(s).filter((i) => !i.message.startsWith('[경고]')).length, 0);
+  const ctx = { candles: cs, index: 0, cache: new IndicatorCache(cs), seq: {} } as EvalContext;
+  let d: ReturnType<typeof decideOnClose> | undefined;
+  for (let i = 0; i < cs.length; i++) d = decideOnClose(s, { ...ctx, index: i });
+  assert.equal(d!.action, 'enter');
+  assert.equal(d!.action === 'enter' && d!.stopPrice, 6);
+  // of: 구간 동안 종가×2 의 최고 (1단계 캔들 포함) = max(12, 15) = 15
+  const of = { kind: 'stepRange', seqId: seq.id, from: 0, of: { kind: 'calc', op: '*', a: price('close'), b: val(2) }, agg: 'max' } as const;
+  const s2 = { ...s, exit: { ...s.exit, stopLossAt: of } };
+  const ctx2 = { ...ctx, seq: {} };
+  for (let i = 0; i < cs.length; i++) d = decideOnClose(s2, { ...ctx2, index: i });
+  assert.equal(d!.action === 'enter' && d!.stopPrice, 15);
+});
+
 test('여러 종목: 동시 보유 한도, 우선순위, 자산 정합성', () => {
   // 세 종목 모두 봉0 마감에 신호 → 봉1 시가 진입. 한도 2 → 목록 순서상 앞 2개만
   const up = (base: number) => mk([base, base, base * 1.1, base * 1.2]).map((c, i, a) => ({ ...c, open: i ? a[i - 1].close : c.close }));
@@ -279,9 +355,8 @@ test('전략 설명: 블록 구조를 그대로 풀어씀', () => {
   const [long] = rossCameronRsiTemplates();
   const e = explainStrategy(long);
   assert.equal(e.entry.filter((l) => l.kind === 'step').length, 3);
-  assert.ok(e.exit.some((l) => l.text.includes('「두 번째 바닥 저가」') && l.hint?.includes('최근 2봉 중 가장 낮은 저가')));
-  assert.equal(e.variables[0].name, '두 번째 바닥 저가');
-  assert.ok(e.example?.includes('목표가 106'));
+  assert.ok(e.exit.some((l) => l.text.includes('「두 번째 바닥」')));
+  assert.deepEqual(e.variables.map((v) => v.name), ['첫 번째 바닥', '두 번째 바닥']);
   assert.ok(long.guide && long.guide.includes('두 번째 바닥'));
 });
 

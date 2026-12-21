@@ -7,6 +7,7 @@ import {
   type CalcOp,
   type IndicatorType,
   type Operand,
+  type PriceField,
   type SequenceInfo,
   type Strategy,
   type Variable,
@@ -289,7 +290,15 @@ function StepFields({
           <select value={value.from} disabled={ro} onChange={(e) => set({ ...value, from: Number(e.target.value) })}>
             {stepOptions}
           </select>
-          <span className="small muted">부터</span>
+          <select
+            value={value.afterFrom ? 'after' : 'from'}
+            disabled={ro}
+            title="시작 단계 캔들을 구간에 넣을지"
+            onChange={(e) => set({ ...value, afterFrom: e.target.value === 'after' || undefined })}
+          >
+            <option value="from">캔들부터</option>
+            <option value="after">다음 봉부터</option>
+          </select>
           <select
             value={value.to === undefined ? 'now' : value.to}
             disabled={ro}
@@ -303,7 +312,31 @@ function StepFields({
             <option value="max">최고</option>
             <option value="min">최저</option>
           </select>
-          <FieldSelect value={value.field} disabled={ro} noVolume onChange={(field) => set({ ...value, field })} />
+          <select
+            value={value.of ? 'of' : (value.field ?? 'close')}
+            disabled={ro}
+            title="구간에서 무엇의 최고/최저를 볼지"
+            onChange={(e) =>
+              e.target.value === 'of'
+                ? set({ ...value, field: undefined, of: { kind: 'indicator', indicator: defaultIndicatorRef('RSI') } })
+                : set({ ...value, of: undefined, field: e.target.value as PriceField })
+            }
+          >
+            {PRICE_FIELDS.filter(([k]) => k !== 'volume').map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+            <option value="of">지표 값…</option>
+          </select>
+          {value.of && (
+            <OperandEditor
+              value={value.of}
+              onChange={ro ? undefined : (of) => set({ ...value, of })}
+              only={['indicator', 'price', 'calc', 'value']}
+              depth={3}
+            />
+          )}
         </>
       )}
     </>

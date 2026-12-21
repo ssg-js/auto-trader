@@ -111,7 +111,8 @@ export function operandValue(op: Operand, ctx: EvalContext, indexShift = 0, dept
     case 'stepRange': {
       const t0 = stepMark(ctx, op.seqId, op.from);
       if (t0 === undefined) return NaN;
-      const from = indexOfTime(ctx.candles, t0, ctx.index);
+      const start = indexOfTime(ctx.candles, t0, ctx.index);
+      const from = start < 0 ? -1 : start + (op.afterFrom ? 1 : 0);
       let to = ctx.index - indexShift;
       if (op.to !== undefined) {
         const t1 = stepMark(ctx, op.seqId, op.to);
@@ -120,7 +121,12 @@ export function operandValue(op: Operand, ctx: EvalContext, indexShift = 0, dept
       }
       if (from < 0 || to < from) return NaN;
       let v = op.agg === 'max' ? -Infinity : Infinity;
-      for (let i = from; i <= to; i++) v = op.agg === 'max' ? Math.max(v, ctx.candles[i][op.field]) : Math.min(v, ctx.candles[i][op.field]);
+      for (let i = from; i <= to; i++) {
+        // of: 그 봉 시점의 값 (지금 봉에서 ctx.index - i 봉 전)
+        const x = op.of ? operandValue(op.of, ctx, ctx.index - i, depth + 1) : ctx.candles[i][op.field ?? 'close'];
+        if (Number.isNaN(x)) return NaN;
+        v = op.agg === 'max' ? Math.max(v, x) : Math.min(v, x);
+      }
       return v;
     }
     case 'value':
