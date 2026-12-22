@@ -38,7 +38,7 @@ export interface Candle {
 
 export type PriceField = 'open' | 'high' | 'low' | 'close' | 'volume';
 
-export type IndicatorType = 'SMA' | 'EMA' | 'RSI' | 'MACD' | 'BB' | 'ATR' | 'STOCH' | 'HIGHEST' | 'LOWEST' | 'VOLUME_SMA';
+export type IndicatorType = 'SMA' | 'EMA' | 'RSI' | 'MACD' | 'BB' | 'ATR' | 'STOCH' | 'HIGHEST' | 'LOWEST' | 'VOLUME_SMA' | 'DAY_CHANGE' | 'RVOL';
 
 export interface IndicatorRef {
   type: IndicatorType;

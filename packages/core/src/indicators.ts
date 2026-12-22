@@ -126,6 +126,24 @@ export const INDICATORS: Record<IndicatorType, IndicatorDef> = {
     usesSource: false,
     overlay: false,
   },
+  DAY_CHANGE: {
+    type: 'DAY_CHANGE',
+    label: '당일 등락률 %',
+    description: '오늘 첫 봉 시가 대비 지금 종가의 등락률(%). 하루는 UTC 0시(한국 오전 9시)에 시작 — Binance 일봉과 같은 기준',
+    params: [],
+    outputs: ['value'],
+    usesSource: false,
+    overlay: false,
+  },
+  RVOL: {
+    type: 'RVOL',
+    label: '상대 거래량 (배)',
+    description: '오늘 지금까지 거래량 ÷ 지난 n일 같은 시각까지 거래량의 평균. 5 = 평소의 5배',
+    params: [{ key: 'days', label: '비교 일수', default: 10, min: 1, max: 60 }],
+    outputs: ['value'],
+    usesSource: false,
+    overlay: false,
+  },
 };
 
 const DEFAULT_SOURCE: Partial<Record<IndicatorType, PriceField>> = { HIGHEST: 'high', LOWEST: 'low' };
@@ -150,6 +168,8 @@ export function indicatorKey(ref: IndicatorRef): string {
 
 export function describeIndicator(ref: IndicatorRef): string {
   const def = INDICATORS[ref.type];
+  if (ref.type === 'DAY_CHANGE') return '당일등락%';
+  if (ref.type === 'RVOL') return `상대거래량(${ref.params.days ?? 10}일)`;
   const p = def.params.map((d) => ref.params[d.key] ?? d.default).join(',');
   const out = def.outputs.length > 1 ? `.${ref.output ?? def.outputs[0]}` : '';
   return `${ref.type}(${p})${out}`;
@@ -301,6 +321,63 @@ function smaSkipNaN(values: Series, period: number): Series {
   return [...new Array(first).fill(NaN), ...part];
 }
 
+const DAY_MS = 86_400_000;
+
+/** 당일 등락률 %: 같은 UTC 날짜의 첫 봉 시가 대비. 데이터가 하루 중간부터 시작하면 그날은 NaN */
+export function dayChange(candles: Candle[]): Series {
+  const out = new Array(candles.length).fill(NaN);
+  let day = NaN;
+  let open = NaN;
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const d = Math.floor(c.openTime / DAY_MS);
+    if (d !== day) {
+      day = d;
+      // 이 날의 첫 봉이 0시에 시작해야 '오늘 시가'를 정확히 앎 (중간부터면 모름)
+      open = c.openTime === d * DAY_MS ? c.open : NaN;
+    }
+    out[i] = open > 0 ? (c.close / open - 1) * 100 : NaN;
+  }
+  return out;
+}
+
+/**
+ * 상대 거래량: 오늘 지금 봉까지 누적 거래량 ÷ 지난 days 일의 '같은 시각까지' 누적 거래량 평균.
+ * 하루 중 이른 시각에도 공정하게 비교된다. 비교할 날이 절반도 안 되면 NaN.
+ */
+export function relativeVolume(candles: Candle[], days: number): Series {
+  const out = new Array(candles.length).fill(NaN);
+  const byDay = new Map<number, Map<number, number>>(); // 날짜 → (하루 안 시각 → 그때까지 누적)
+  let day = NaN;
+  let cum = 0;
+  let todayComplete = false;
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const d = Math.floor(c.openTime / DAY_MS);
+    const at = c.openTime - d * DAY_MS;
+    if (d !== day) {
+      day = d;
+      cum = 0;
+      todayComplete = at === 0; // 하루 중간부터 시작한 날은 누적이 틀리므로 쓰지 않음
+      byDay.set(d, new Map());
+    }
+    cum += c.volume;
+    if (!todayComplete) continue;
+    byDay.get(d)!.set(at, cum);
+    let sum = 0;
+    let n = 0;
+    for (let k = 1; k <= days; k++) {
+      const v = byDay.get(d - k)?.get(at);
+      if (v !== undefined) {
+        sum += v;
+        n++;
+      }
+    }
+    if (n >= Math.ceil(days / 2) && sum > 0) out[i] = cum / (sum / n);
+  }
+  return out;
+}
+
 /** 지표 하나의 모든 출력 시계열 계산 */
 export function computeIndicator(candles: Candle[], ref: IndicatorRef): Record<string, Series> {
   const src = (field: PriceField = 'close') => candles.map((c) => c[field]);
@@ -329,7 +406,23 @@ export function computeIndicator(candles: Candle[], ref: IndicatorRef): Record<s
       return { value: rolling(src(ref.source ?? 'low'), p('period'), 'min') };
     case 'VOLUME_SMA':
       return { value: sma(src('volume'), p('period')) };
+    case 'DAY_CHANGE':
+      return { value: dayChange(candles) };
+    case 'RVOL':
+      return { value: relativeVolume(candles, p('days')) };
   }
+}
+
+/**
+ * 지표가 제대로 계산되려면 앞에 필요한 과거 봉 수 (백테스트·봇이 시작 전에 미리 받아 둠).
+ * 이동평균류는 기간의 3배(EMA 수렴), 상대 거래량은 비교 일수 + 하루치.
+ */
+export function indicatorWarmupBars(ref: IndicatorRef, timeframeMs: number): number {
+  const perDay = Math.max(1, Math.round(DAY_MS / timeframeMs));
+  if (ref.type === 'RVOL') return ((ref.params.days ?? 10) + 1) * perDay;
+  if (ref.type === 'DAY_CHANGE') return perDay;
+  const nums = Object.values(ref.params).filter((v) => Number.isFinite(v));
+  return Math.ceil(Math.max(0, ...nums) * 3);
 }
 
 /** 같은 지표를 여러 번 참조해도 한 번만 계산하는 캐시 (캔들 배열 단위) */

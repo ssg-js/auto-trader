@@ -1,4 +1,5 @@
-import { IndicatorCache } from './indicators';
+import { IndicatorCache, indicatorWarmupBars } from './indicators';
+import { walkOperand, walkRuleOperands } from './tree';
 import {
   checkRiskExit,
   decideOnClose,
@@ -11,12 +12,33 @@ import {
   type StageEvent,
 } from './evaluator';
 import { computeMetrics, type Metrics } from './metrics';
-import { maxPositionsOf, type Candle, type EquityPoint, type ExitReason, type Position, type SequenceStates, type Sizing, type Strategy, type Trade } from './types';
+import { maxPositionsOf, TIMEFRAME_MS, type Candle, type Operand, type EquityPoint, type ExitReason, type Position, type SequenceStates, type Sizing, type Strategy, type Trade } from './types';
 
 export interface BacktestConfig {
   initialCapital: number; // USDT
   feeRate: number; // 0.001 = 0.1% (바이낸스 현물 기본)
   slippagePct: number; // 0.05 = 0.05%
+  /**
+   * 이 시각 전의 봉은 '준비 구간': 지표·단계 블록 상태만 진행하고 매매·자산 기록은 하지 않음.
+   * 백테스트 기간 앞쪽에서도 지표(이동평균·상대 거래량 등)가 제대로 계산되게 하려고 과거 봉을 더 받아 쓸 때.
+   */
+  tradeFrom?: number;
+}
+
+/** 이 전략의 지표가 제대로 계산되려면 앞에 필요한 과거 봉 수 (최소 50) */
+export function warmupBars(strategy: Strategy): number {
+  const tf = TIMEFRAME_MS[strategy.timeframe];
+  let need = 50;
+  const visit = (op: Operand) =>
+    walkOperand(op, (o) => {
+      if (o.kind === 'indicator') need = Math.max(need, indicatorWarmupBars(o.indicator, tf) + (o.offset ?? 0));
+    });
+  walkRuleOperands(strategy.entry.rule, visit);
+  walkRuleOperands(strategy.exit.rule, visit);
+  (strategy.variables ?? []).forEach((v) => visit(v.value));
+  if (strategy.exit.stopLossAt) visit(strategy.exit.stopLossAt);
+  if (strategy.exit.takeProfitAt) visit(strategy.exit.takeProfitAt);
+  return need;
 }
 
 export const DEFAULT_BACKTEST_CONFIG: BacktestConfig = {
@@ -116,6 +138,7 @@ export function runPortfolioBacktest(
   const d = dirOf(side);
   const maxPos = maxPositionsOf(strategy);
   const symbols = Object.keys(data).filter((s) => data[s].length > 0); // 객체 키 순서 = 우선순위
+  const tradeFrom = config.tradeFrom ?? -Infinity;
 
   const caches: Record<string, IndicatorCache> = {};
   const seq: Record<string, SequenceStates> = {};
@@ -129,13 +152,16 @@ export function runPortfolioBacktest(
     const c = data[s];
     summary[s] = {
       symbol: s,
-      bars: c.length,
+      bars: c.filter((x) => x.openTime >= tradeFrom).length,
       trades: 0,
       wins: 0,
       pnl: 0,
       watches: 0,
       missedBySlots: 0,
-      buyAndHoldPct: c.length ? (c[c.length - 1].close / c[0].open - 1) * 100 : 0,
+      buyAndHoldPct: (() => {
+        const f = c.find((x) => x.openTime >= tradeFrom);
+        return f && c.length ? (c[c.length - 1].close / f.open - 1) * 100 : 0;
+      })(),
     };
   }
 
@@ -213,6 +239,16 @@ export function runPortfolioBacktest(
       if (c && c.openTime === t) now.push(s);
     }
 
+    // 준비 구간: 지표·단계 상태만 진행 (매매·기록 없음)
+    if (t < tradeFrom) {
+      for (const s of now) {
+        const i = idx[s];
+        decideOnClose(strategy, { candles: data[s], cache: caches[s], index: i, position: null, price: data[s][i].close, seq: seq[s] });
+        idx[s]++;
+      }
+      continue;
+    }
+
     // 1) 시가 체결 (청산 먼저 → 자리·현금 확보 후 진입)
     for (const s of now) {
       const pd = pending.get(s);
@@ -285,7 +321,7 @@ export function runPortfolioBacktest(
   if (equity.length) equity[equity.length - 1] = { time: equity[equity.length - 1].time, equity: cash };
 
   const first = symbols[0];
-  const metrics = computeMetrics(trades, equity, config.initialCapital, first ? data[first] : [], strategy.timeframe);
+  const metrics = computeMetrics(trades, equity, config.initialCapital, first ? data[first].filter((c) => c.openTime >= tradeFrom) : [], strategy.timeframe);
   if (symbols.length > 1) {
     // 여러 종목: 각 종목 단순보유 수익률의 평균 (= 균등 분산 보유)
     metrics.buyAndHoldPct = symbols.reduce((a, s) => a + summary[s].buyAndHoldPct, 0) / symbols.length;
@@ -294,7 +330,7 @@ export function runPortfolioBacktest(
   return {
     strategyId: strategy.id,
     config,
-    from: times[0] ?? 0,
+    from: times.find((t) => t >= tradeFrom) ?? 0,
     to: equity[equity.length - 1]?.time ?? 0,
     symbols,
     maxPositions: maxPos,

@@ -1,4 +1,4 @@
-import { runPortfolioBacktest, type BacktestResult } from './backtest';
+import { runPortfolioBacktest, warmupBars, type BacktestResult } from './backtest';
 import { isMultiSymbol, staticSymbols, TIMEFRAME_MS, universeMode, type Candle, type Strategy, type Timeframe } from './types';
 import { syntheticCandles } from './synthetic';
 import { blockingIssues, uid, validateStrategy, type ValidationIssue } from './builders';
@@ -172,7 +172,12 @@ export function syntheticRange(symbol: string, timeframe: Timeframe, from: numbe
 export async function runBacktestJob(
   strategy: Strategy,
   req: BacktestRequest,
-  deps: { market: MarketData; loadCandles?: (symbol: string) => Promise<Candle[]>; concurrency?: number },
+  deps: {
+    market: MarketData;
+    /** 캔들 받아오기 (기본: 거래소에서 바로). from 은 지표 준비 구간만큼 req.from 보다 앞 */
+    loadCandles?: (symbol: string, from: number, to: number) => Promise<Candle[]>;
+    concurrency?: number;
+  },
 ): Promise<BacktestResponse & { data: Record<string, Candle[]> }> {
   const errors = blockingIssues(validateStrategy(strategy));
   if (errors.length) throw new Error(errors.map((e) => e.message).join(', '));
@@ -190,10 +195,13 @@ export async function runBacktestJob(
   }
   if (symbols.length > MAX_BACKTEST_SYMBOLS) symbols = symbols.slice(0, MAX_BACKTEST_SYMBOLS);
 
+  // 지표 준비 구간: 기간 시작 전 과거 봉을 더 받아 지표·단계 상태만 진행 (합성 데이터는 생략)
+  const warmFrom = req.source === 'synthetic' ? req.from : req.from - warmupBars(strategy) * TIMEFRAME_MS[strategy.timeframe];
+  const fetchRange = deps.loadCandles ?? ((symbol: string, from: number, to: number) => deps.market.fetchKlineRange(symbol, strategy.timeframe, from, to));
   const load =
     req.source === 'synthetic'
       ? (symbol: string) => Promise.resolve(syntheticRange(symbol, strategy.timeframe, req.from, req.to))
-      : (deps.loadCandles ?? ((symbol: string) => deps.market.fetchKlineRange(symbol, strategy.timeframe, req.from, req.to)));
+      : (symbol: string) => fetchRange(symbol, warmFrom, req.to);
   const results = await mapLimit(symbols, deps.concurrency ?? 6, load);
   const data: Record<string, Candle[]> = {};
   const failed: string[] = [];
@@ -207,7 +215,9 @@ export async function runBacktestJob(
     throw new Error(first?.reason?.message ?? '해당 기간의 캔들 데이터가 없습니다');
   }
 
-  const result = runPortfolioBacktest(strategy, data, req.config);
+  const result = runPortfolioBacktest(strategy, data, { ...req.config, tradeFrom: req.source === 'synthetic' ? undefined : req.from });
+  // 화면에는 백테스트 기간만 보여줌 (준비 구간 제외)
+  if (req.source !== 'synthetic') for (const s of Object.keys(data)) data[s] = data[s].filter((c) => c.openTime >= req.from);
   // 처음 보여줄 차트: 단일이면 그 종목, 여러 종목이면 거래가 가장 많은 종목
   const top = isMultiSymbol(strategy)
     ? [...result.perSymbol].sort((a, b) => b.trades - a.trades || Math.abs(b.pnl) - Math.abs(a.pnl))[0]?.symbol

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import {
   createContext,
   decideOnClose,
+  dayChange,
+  relativeVolume,
+  warmupBars,
   IndicatorCache,
   type EvalContext,
   ema,
@@ -317,6 +320,48 @@ test('단계 구간: 다음 봉부터 · 지표 값의 최저', () => {
   const ctx2 = { ...ctx, seq: {} };
   for (let i = 0; i < cs.length; i++) d = decideOnClose(s2, { ...ctx2, index: i });
   assert.equal(d!.action === 'enter' && d!.stopPrice, 15);
+});
+
+test('당일 등락률·상대 거래량', () => {
+  const H = 3_600_000;
+  const D = 24 * H;
+  const t0 = 20_000 * D; // UTC 0시
+  // 12일치 1시간봉: 평소 거래량 시간당 10, 마지막 날 3시까지 시간당 50
+  const cs: Candle[] = [];
+  for (let d = 0; d < 12; d++)
+    for (let h = 0; h < 24; h++) {
+      const last = d === 11;
+      if (last && h > 3) break;
+      const open = last ? 100 + h * 4 : 100;
+      cs.push({ openTime: t0 + d * D + h * H, closeTime: t0 + d * D + (h + 1) * H - 1, open, high: open + 5, low: open - 1, close: last ? open + 4 : 100, volume: last ? 50 : 10 });
+    }
+  const ch = dayChange(cs);
+  close(ch.at(-1)!, 16); // 오늘 시가 100 → 종가 116
+  close(ch[0], 0);
+  const rv = relativeVolume(cs, 10);
+  close(rv.at(-1)!, 5); // 4시간 누적 200 ÷ 평소 4시간 누적 40
+  assert.ok(Number.isNaN(rv[24 * 3])); // 지난날이 10일의 절반도 안 되면 계산 안 함
+  close(rv[24 * 5 + 7], 1);
+  // 하루 중간부터 시작한 데이터는 그날 값을 모름
+  const mid = cs.slice(5);
+  assert.ok(Number.isNaN(dayChange(mid)[0]));
+  assert.ok(Number.isNaN(relativeVolume(mid, 1)[0]));
+  close(relativeVolume(mid, 1)[19 + 24 + 2], 1);
+});
+
+test('준비 구간: 기간 앞 과거 봉으로 지표만 계산, 매매·자산은 기간부터', () => {
+  const cs = syntheticCandles(600, '1h', 5);
+  const s = newStrategy({
+    entry: { rule: newGroup('AND', [newCondition(ind('RVOL', { days: 10 }), '>', val(0))]), sizing: { type: 'percentOfEquity', value: 10 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 2, takeProfitPct: 2 },
+  });
+  assert.equal(warmupBars(s), 11 * 24);
+  const from = cs[300].openTime;
+  const r = runBacktest(s, cs, { tradeFrom: from });
+  assert.equal(r.from, from);
+  assert.ok(r.equity.length === 300);
+  assert.ok(r.trades.every((t) => t.entryTime >= from));
+  assert.ok(r.trades.length > 0);
 });
 
 test('여러 종목: 동시 보유 한도, 우선순위, 자산 정합성', () => {

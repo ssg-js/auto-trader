@@ -35,6 +35,7 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
   - 기기 간 동기화(브라우저 모드): 설정에서 16자리 동기화 코드를 켜면 저장·삭제·목록 열기·앱 복귀 때 `/api/sync`(저장소 루트 `api/sync.ts`, Vercel 함수 + Upstash Redis)와 맞춘다. 합치는 규칙은 `core/src/sync.ts` 의 `mergeSync` 하나(전략 단위로 나중 저장 우선, 지운 기록 포함) — 함수와 브라우저가 같이 씀. 화면은 `web/src/local/sync.ts`, `components/SyncCard.tsx`.
   - 저장소 열쇠는 sha256(코드)라 코드 원문은 저장하지 않음. 저장소 환경변수: `KV_REST_API_URL`/`KV_REST_API_TOKEN` (또는 `UPSTASH_REDIS_REST_*`). 없으면 함수가 503 + 안내. `api/` 는 ES 모듈(`api/package.json` type=module)이라 core 를 `.js` 확장자로 import 해야 Vercel 에서 실행됨.
 - 전략은 순수 JSON (`core/src/types.ts` 의 `Strategy`). 블록 종류: group(AND/OR/NOT) · condition · pattern(캔들) · sequence(단계). 새 지표는 `core/src/indicators.ts` 에 정의 + 계산만 추가하면 UI 에 자동 반영.
+- 준비 구간: 백테스트는 기간 시작 전 과거 봉을 `warmupBars(strategy)` 만큼 더 받아 지표·단계 상태만 진행(`tradeFrom`), 봇도 그만큼 받아 둔다. 일 단위 지표(당일 등락률·상대 거래량)는 하루 = UTC 0시(한국 9시) 기준.
 - 체결 모델: 봉 마감에 판단 → 다음 봉 시가 체결(미래 참조 없음). 손절·익절은 봉 내부 고가/저가, 같은 봉에서 둘 다면 손절 우선.
 
 ## 화면 규칙

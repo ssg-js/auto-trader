@@ -126,6 +126,12 @@ export function operandText(op: Operand, vars: Record<string, string> = VAR_NAME
         case 'VOLUME_SMA':
           t = `${p('period')}봉 평균 거래량`;
           break;
+        case 'DAY_CHANGE':
+          t = '당일 등락률(%, 오늘 시가 대비)';
+          break;
+        case 'RVOL':
+          t = `상대 거래량(지난 ${p('days')}일 같은 시각 대비 배수)`;
+          break;
       }
       return `${ago(op.offset)}${t}`;
     }
@@ -166,6 +172,8 @@ const INDICATOR_HINT: Partial<Record<string, string>> = {
   MACD: 'MACD: 단기·장기 이동평균의 차이. 시그널선을 위로 뚫으면 상승 전환 신호로 봄',
   STOCH: '스토캐스틱: 최근 n봉 고가~저가 범위에서 현재 종가 위치(0~100)',
   ATR: 'ATR: 봉 하나가 평균적으로 움직이는 폭(변동성)',
+  DAY_CHANGE: '당일 등락률: 오늘 첫 시가(UTC 0시 = 한국 오전 9시) 대비 지금 가격이 몇 % 올랐는지. 10 = 10% 상승',
+  RVOL: '상대 거래량: 오늘 지금까지 거래량이 평소(지난 며칠 같은 시각까지) 거래량의 몇 배인지. 5 = 평소의 5배',
 };
 
 function addHint(op: Operand, out: Set<string>) {

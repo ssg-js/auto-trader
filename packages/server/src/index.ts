@@ -110,7 +110,7 @@ app.post('/api/backtest', async (req) => {
   if (!strategy) throw new Error('전략이 필요합니다');
   const { data, ...res } = await runBacktestJob(strategy, body, {
     market: marketData('mainnet'),
-    loadCandles: (symbol) => loadCandles({ symbol, timeframe: strategy.timeframe, from: body.from, to: body.to }),
+    loadCandles: (symbol, from, to) => loadCandles({ symbol, timeframe: strategy.timeframe, from, to }),
   });
   runs.set(res.runId, data);
   while (runs.size > 5) runs.delete(runs.keys().next().value!);
