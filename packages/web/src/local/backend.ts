@@ -118,7 +118,7 @@ export const local = {
     if (!strategy) throw new Error('전략이 필요합니다');
     const { data, ...res } = await runBacktestJob(strategy, body, {
       market,
-      loadCandles: (symbol) => loadCandles(symbol, strategy.timeframe, body.from, body.to),
+      loadCandles: (symbol, from, to) => loadCandles(symbol, strategy.timeframe, from, to),
       concurrency: 4,
     });
     runs.set(res.runId, data);

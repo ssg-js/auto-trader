@@ -10,18 +10,19 @@ import {
   realizedPnl,
   TIMEFRAME_MS,
   updatePeak,
+  warmupBars,
   type Candle,
   type EvalTrace,
   type ExitReason,
   type Trade,
 } from '@auto-trader/core';
-import { fetchKlines } from '../binance/rest';
+import { fetchKlineRange, fetchKlines } from '../binance/rest';
 import type { KlineEvent, MarketStream } from '../binance/stream';
 import { mapLimit, resolveUniverse } from '../binance/universe';
 import type { Broker } from '../brokers/types';
 import type { Bot, BotLog, Store } from '../store';
 
-const WARMUP = 500; // 지표 계산용 과거 봉 수
+const WARMUP = 500; // 지표 계산용 과거 봉 수 (전략이 더 필요하면 그만큼: 예) 상대 거래량 = 지난 n일)
 const MAX_CANDLES = 1000;
 const PRIME_BARS = 300; // 시작 시 단계 블록 상태를 미리 진행시킬 과거 봉 수
 /** 같은 시각에 마감한 봉들을 모으는 시간. 다 모은 뒤 신호를 우선순위대로 처리 */
@@ -116,8 +117,18 @@ export class BotRunner {
     this.persist();
   }
 
+  /** 이 전략에 필요한 과거 봉 수 */
+  private get warmup() {
+    return Math.max(WARMUP, warmupBars(this.bot.strategy));
+  }
+
   private async backfill(symbol: string) {
-    const raw = await fetchKlines(symbol, this.bot.strategy.timeframe, { limit: WARMUP + 1, net: this.net });
+    const tf = this.bot.strategy.timeframe;
+    const need = this.warmup + 1;
+    const raw =
+      need <= 1000
+        ? await fetchKlines(symbol, tf, { limit: need, net: this.net })
+        : await fetchKlineRange(symbol, tf, Date.now() - need * TIMEFRAME_MS[tf], Date.now(), this.net);
     this.candles.set(
       symbol,
       raw.filter((c) => c.closeTime < Date.now()),
@@ -172,7 +183,8 @@ export class BotRunner {
       await this.backfill(sym);
     } else if (!last || e.candle.openTime > last.openTime) {
       list.push(e.candle);
-      if (list.length > MAX_CANDLES) list.splice(0, list.length - MAX_CANDLES);
+      const keep = Math.max(MAX_CANDLES, this.warmup + 100);
+      if (list.length > keep) list.splice(0, list.length - keep);
       this.candles.set(sym, list);
     }
     this.bot.lastCandleTime = Math.max(this.bot.lastCandleTime ?? 0, e.candle.closeTime);
