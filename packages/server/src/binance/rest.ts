@@ -50,8 +50,16 @@ export function fetchKlines(
 }
 
 /** 기간 지정 과거 캔들 (1000개씩 페이지네이션). 마감되지 않은 마지막 봉은 제외 */
-export function fetchKlineRange(symbol: string, interval: Timeframe, from: number, to: number, net: Net = 'mainnet', maxCandles = 50_000) {
-  return markets[net].fetchKlineRange(symbol, interval, from, to, maxCandles);
+export function fetchKlineRange(
+  symbol: string,
+  interval: Timeframe,
+  from: number,
+  to: number,
+  net: Net = 'mainnet',
+  maxCandles = 50_000,
+  signal?: AbortSignal,
+) {
+  return markets[net].fetchKlineRange(symbol, interval, from, to, maxCandles, signal);
 }
 
 // ───────────────────────── 거래소 정보 (수량 단위 등) ─────────────────────────

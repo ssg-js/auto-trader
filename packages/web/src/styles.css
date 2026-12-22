@@ -1654,3 +1654,104 @@ label.inline input {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   text-transform: uppercase;
 }
+
+/* ───────── 백테스트 로딩 창 (0.5초 넘게 걸리면 표시) ───────── */
+.alert.info {
+  background: rgba(122, 162, 255, 0.08);
+  border-color: rgba(122, 162, 255, 0.3);
+  color: #c7d6ff;
+}
+.loading-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 150; /* 하단 탭·도움말 창보다 위 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: 24px;
+  background: rgba(11, 14, 19, 0.78);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: loading-in 200ms ease-out;
+}
+.loading-backdrop.closing {
+  animation: loading-out 280ms ease-in forwards;
+  pointer-events: none;
+}
+.loading-card {
+  width: min(380px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  padding: 20px 20px 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  display: grid;
+  gap: 12px;
+  justify-items: stretch;
+}
+.loading-backdrop.closing .loading-card {
+  animation: loading-card-out 280ms ease-in forwards;
+}
+.loading-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-weight: 600;
+}
+.loading-card p {
+  margin: 0;
+}
+.loading-card .btn {
+  justify-self: end;
+  min-width: 88px;
+}
+.progress {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--paper));
+  transition: width 300ms ease-out;
+}
+/* 진행률을 모를 때 (서버 모드): 막대가 왔다 갔다 */
+.progress.indeterminate .progress-fill {
+  position: absolute;
+  width: 35%;
+  animation: progress-slide 1.2s ease-in-out infinite;
+}
+@keyframes progress-slide {
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+@keyframes loading-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes loading-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes loading-card-out {
+  to {
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress.indeterminate .progress-fill {
+    animation-duration: 3s;
+  }
+}

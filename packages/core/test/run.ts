@@ -19,6 +19,9 @@ import {
   matchPattern,
   rossCameronRsiTemplates,
   runPortfolioBacktest,
+  runBacktestJob,
+  createMarketData,
+  type BacktestProgress,
   explainStrategy,
   describeRule,
   moveItem,
@@ -40,8 +43,8 @@ import {
   type Strategy,
 } from '../src/index';
 
-const tests: [string, () => void][] = [];
-const test = (name: string, fn: () => void) => tests.push([name, fn]);
+const tests: [string, () => void | Promise<void>][] = [];
+const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
 const close = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
 const mk = (closes: number[]): Candle[] =>
@@ -548,9 +551,52 @@ test('기기 간 동기화: 코드 형식', () => {
   assert.notEqual(generateSyncCode(), generateSyncCode());
 });
 
+test('백테스트 실행: 진행률 알림, 취소하면 남은 시세 요청을 멈춤', async () => {
+  const s = newStrategy({
+    universe: { mode: 'list', symbols: ['AAAUSDT', 'BBBUSDT', 'CCCUSDT', 'DDDUSDT', 'EEEUSDT', 'FFFUSDT'] },
+    entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(0))]), sizing: { type: 'percentOfEquity', value: 10 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 5 },
+  });
+  const market = createMarketData(async () => ({}) as never);
+  market.resolveUniverse = async (x) => (x.universe?.symbols ?? []).map((symbol) => ({ symbol, baseAsset: '', quoteVolume24h: 1 }));
+  const candles = syntheticCandles(200, '1h');
+  const span = { from: candles[60].openTime, to: candles[199].closeTime };
+
+  // 끝까지: symbols → candles 0..6 → compute
+  const seen: BacktestProgress[] = [];
+  const r = await runBacktestJob(s, span, {
+    market,
+    loadCandles: async () => candles,
+    concurrency: 2,
+    onProgress: (p) => seen.push(p),
+  });
+  assert.equal(r.result.symbols.length, 6);
+  assert.deepEqual(seen.map((p) => p.phase)[0], 'symbols');
+  assert.equal(seen.at(-1)!.phase, 'compute');
+  assert.deepEqual(seen.filter((p) => p.phase === 'candles').map((p) => p.done), [0, 1, 2, 3, 4, 5, 6]);
+
+  // 두 번째 종목을 받는 중에 취소 → AbortError, 남은 종목은 요청하지 않음
+  const ac = new AbortController();
+  const asked: string[] = [];
+  await assert.rejects(
+    runBacktestJob(s, span, {
+      market,
+      concurrency: 1,
+      signal: ac.signal,
+      loadCandles: async (sym) => {
+        asked.push(sym);
+        if (asked.length === 2) ac.abort();
+        return candles;
+      },
+    }),
+    (e: Error) => e.name === 'AbortError',
+  );
+  assert.deepEqual(asked, ['AAAUSDT', 'BBBUSDT']);
+});
+
 for (const [name, fn] of tests) {
   try {
-    fn();
+    await fn();
     console.log(`✓ ${name}`);
   } catch (e) {
     failed++;

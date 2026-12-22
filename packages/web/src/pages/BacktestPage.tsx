@@ -1,14 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { describeUniverse, isMultiSymbol, type BacktestResult, type Candle } from '@auto-trader/core';
+import { describeUniverse, isMultiSymbol, type BacktestProgress, type BacktestResult, type Candle } from '@auto-trader/core';
 import { api } from '../api';
 import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts';
 import { Help, StrategyHelp } from '../components/Help';
+import { LoadingOverlay, type OverlayStage } from '../components/LoadingOverlay';
 import { NumInput } from '../components/NumInput';
 import { MetricsGrid, SymbolTable, TradesTable } from '../components/Results';
 import { fmt, useAsync } from '../hooks';
 
 const DAY = 86_400_000;
+/** 이보다 오래 걸리면 로딩 창을 띄움 (금방 끝나는 실행에서 창이 깜빡이지 않게) */
+const OVERLAY_DELAY_MS = 500;
+/** 막대를 100%로 채우는 시간 → 창이 사라지는 시간 (styles.css 의 transition·animation 과 맞춤) */
+const FILL_MS = 300;
+const FADE_MS = 280;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const PRESETS = [
   ['7일', 7],
   ['30일', 30],
@@ -31,6 +38,10 @@ export function BacktestPage() {
   const [slip, setSlip] = useState(0.05);
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const [overlay, setOverlay] = useState<{ stage: OverlayStage; progress?: BacktestProgress; startedAt: number } | null>(null);
+  /** 지금 실행 중인 백테스트 (취소하면 비워서, 늦게 도착한 결과를 버림) */
+  const job = useRef<AbortController | null>(null);
   const [res, setRes] = useState<{ runId: string; result: BacktestResult; failed: string[] }>();
   const [chart, setChart] = useState<{ symbol: string; candles: Candle[] }>();
 
@@ -53,24 +64,69 @@ export function BacktestPage() {
 
   const run = async () => {
     if (!strategyId) return;
+    const ac = new AbortController();
+    job.current = ac;
     setRunning(true);
     setErr(undefined);
+    setNotice(undefined);
+    let progress: BacktestProgress | undefined;
+    let shown = false;
+    const startedAt = Date.now();
+    const showTimer = setTimeout(() => {
+      shown = true;
+      setOverlay({ stage: 'running', progress, startedAt });
+    }, OVERLAY_DELAY_MS);
     try {
-      const r = await api.backtest({
-        strategyId,
-        from: new Date(from).getTime(),
-        to: new Date(to).getTime() + DAY - 1,
-        source,
-        config: { initialCapital: capital, feeRate: feePct / 100, slippagePct: slip },
-      });
+      const r = await api.backtest(
+        {
+          strategyId,
+          from: new Date(from).getTime(),
+          to: new Date(to).getTime() + DAY - 1,
+          source,
+          config: { initialCapital: capital, feeRate: feePct / 100, slippagePct: slip },
+        },
+        {
+          signal: ac.signal,
+          onProgress: (p) => {
+            progress = p;
+            if (shown && job.current === ac) setOverlay({ stage: 'running', progress: p, startedAt });
+          },
+        },
+      );
+      clearTimeout(showTimer);
+      if (job.current !== ac) return; // 취소된 실행
+      // 로딩 창이 떠 있었으면: 막대를 끝까지 채우고 → 창이 사라진 뒤에 결과를 보여줌
+      if (shown) {
+        setOverlay({ stage: 'done', progress, startedAt });
+        await sleep(FILL_MS);
+        setOverlay({ stage: 'closing', progress, startedAt });
+        await sleep(FADE_MS);
+        if (job.current !== ac) return;
+      }
       setRes({ runId: r.runId, result: r.result, failed: r.failed });
       setChart({ symbol: r.chartSymbol, candles: r.candles });
     } catch (e) {
-      setErr((e as Error).message);
+      if (job.current === ac && !ac.signal.aborted) setErr((e as Error).message);
     } finally {
-      setRunning(false);
+      clearTimeout(showTimer);
+      if (job.current === ac) {
+        job.current = null;
+        setOverlay(null);
+        setRunning(false);
+      }
     }
   };
+
+  const cancel = useCallback(() => {
+    const ac = job.current;
+    if (!ac) return;
+    job.current = null;
+    ac.abort();
+    setNotice('백테스트를 취소했습니다. 기간을 줄이거나 종목 수를 줄이면 더 빨리 끝납니다.');
+    setRunning(false);
+    setOverlay((o) => (o ? { ...o, stage: 'closing' } : o));
+    setTimeout(() => setOverlay((o) => (o?.stage === 'closing' && !job.current ? null : o)), FADE_MS);
+  }, []);
 
   return (
     <div className="page">
@@ -166,6 +222,8 @@ export function BacktestPage() {
       </section>
 
       {err && <div className="alert error">{err}</div>}
+      {notice && <div className="alert info">{notice}</div>}
+      {overlay && <LoadingOverlay stage={overlay.stage} progress={overlay.progress} startedAt={overlay.startedAt} onCancel={cancel} />}
 
       {res && (
         <>

@@ -1,4 +1,4 @@
-import type { BacktestResult, Candle, EquityPoint, EvalTrace, IndicatorDef, IndicatorType, Position, Strategy, Trade, ValidationIssue } from '@auto-trader/core';
+import type { BacktestProgress, BacktestResult, Candle, EquityPoint, EvalTrace, IndicatorDef, IndicatorType, Position, Strategy, Trade, ValidationIssue } from '@auto-trader/core';
 
 import { BROWSER_MODE_BOTS_MSG, local } from './local/backend';
 
@@ -54,9 +54,10 @@ export const connection = {
   },
 };
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function req<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${connection.serverUrl}/api${path}`, {
     method,
+    signal,
     headers: {
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(connection.token ? { authorization: `Bearer ${connection.token}` } : {}),
@@ -128,10 +129,11 @@ export const api = {
     to: number;
     source: 'binance' | 'synthetic';
     config?: { initialCapital?: number; feeRate?: number; slippagePct?: number };
-  }) =>
+  }, opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void } = {}) =>
     B()
-      ? local.backtest(body)
-      : req<{ runId: string; result: BacktestResult; chartSymbol: string; candles: Candle[]; failed: string[] }>('POST', '/backtest', body),
+      ? local.backtest(body, opts)
+      : // 서버 모드는 진행률을 받지 않음 (화면은 '진행 중' 막대만)
+        req<{ runId: string; result: BacktestResult; chartSymbol: string; candles: Candle[]; failed: string[] }>('POST', '/backtest', body, opts.signal),
   backtestCandles: (runId: string, symbol: string) =>
     B() ? local.backtestCandles(runId, symbol) : req<Candle[]>('GET', `/backtest/${runId}/candles?symbol=${symbol}`),
   universe: (s: Pick<Strategy, 'universe' | 'symbol'>) =>
