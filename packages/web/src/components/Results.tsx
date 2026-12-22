@@ -31,26 +31,77 @@ export function MetricsGrid({ m }: { m: Metrics }) {
   );
 }
 
+/** 머리글을 누르면 정렬: 처음 누르면 기본 방향, 다시 누르면 반대 방향 */
+type Dir = 'asc' | 'desc';
+function useSort<K extends string>(initial: K, initialDir: Dir, defaultDir: (k: K) => Dir) {
+  const [sort, setSort] = useState<{ key: K; dir: Dir }>({ key: initial, dir: initialDir });
+  const toggle = (key: K) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: defaultDir(key) }));
+  return { sort, toggle };
+}
+
+/** 정렬 비교 — 값이 없는 행(NaN·undefined)은 방향과 상관없이 맨 아래 */
+function compare(a: number | string | undefined, b: number | string | undefined, dir: Dir) {
+  const missA = a === undefined || (typeof a === 'number' && !Number.isFinite(a));
+  const missB = b === undefined || (typeof b === 'number' && !Number.isFinite(b));
+  if (missA || missB) return missA === missB ? 0 : missA ? 1 : -1;
+  const c = typeof a === 'string' ? a.localeCompare(b as string) : (a as number) - (b as number);
+  return dir === 'asc' ? c : -c;
+}
+
+function SortTh<K extends string>({
+  k,
+  label,
+  sort,
+  toggle,
+  right = true,
+}: {
+  k: K;
+  label: string;
+  sort: { key: K; dir: Dir };
+  toggle: (k: K) => void;
+  right?: boolean;
+}) {
+  const on = sort.key === k;
+  return (
+    <th
+      className={`sortable ${right ? 'r' : ''} ${on ? 'on' : ''}`}
+      onClick={() => toggle(k)}
+      aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      title="눌러서 정렬 (다시 누르면 반대 순서)"
+    >
+      {label}
+      <span className="sort-mark">{on ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+    </th>
+  );
+}
+
+type TradeKey = 'symbol' | 'entryTime' | 'exitTime' | 'entryPrice' | 'exitPrice' | 'pnl' | 'exitReason';
+const tradeValue = (t: Trade, k: TradeKey) => (k === 'exitReason' ? (EXIT_REASON_LABEL[t.exitReason] ?? t.exitReason) : k === 'symbol' ? (t.symbol ?? '') : t[k]);
+
 export function TradesTable({ trades, showSymbol }: { trades: Trade[]; showSymbol?: boolean }) {
+  const { sort, toggle } = useSort<TradeKey>('entryTime', 'desc', (k) => (k === 'symbol' || k === 'exitReason' ? 'asc' : 'desc'));
   if (!trades.length) return <div className="empty">거래 내역이 없습니다</div>;
-  const shown = trades.slice(-500);
+  const LIMIT = 500;
+  const sorted = [...trades].sort((a, b) => compare(tradeValue(a, sort.key), tradeValue(b, sort.key), sort.dir));
+  const shown = sorted.slice(0, LIMIT);
+  const th = (k: TradeKey, label: string, right = true) => <SortTh k={k} label={label} sort={sort} toggle={toggle} right={right} />;
   return (
     <div className="table-wrap trades-scroll">
-      {trades.length > shown.length && <div className="muted small">최근 {shown.length}건만 표시 (전체 {trades.length}건)</div>}
+      {trades.length > shown.length && <div className="muted small">정렬 순서로 {shown.length}건만 표시 (전체 {trades.length}건)</div>}
       <table className="table">
         <thead>
           <tr>
-            {showSymbol && <th>종목</th>}
-            <th>진입</th>
-            <th>청산</th>
-            <th className="r">진입가</th>
-            <th className="r">청산가</th>
-            <th className="r">손익</th>
-            <th>사유</th>
+            {showSymbol && th('symbol', '종목', false)}
+            {th('entryTime', '진입', false)}
+            {th('exitTime', '청산', false)}
+            {th('entryPrice', '진입가')}
+            {th('exitPrice', '청산가')}
+            {th('pnl', '손익')}
+            {th('exitReason', '사유', false)}
           </tr>
         </thead>
         <tbody>
-          {[...shown].reverse().map((t, i) => (
+          {shown.map((t, i) => (
             <tr key={i}>
               {showSymbol && (
                 <td>
@@ -75,27 +126,26 @@ export function TradesTable({ trades, showSymbol }: { trades: Trade[]; showSymbo
   );
 }
 
+type SymKey = 'symbol' | 'pnl' | 'trades' | 'winRate' | 'watches' | 'missedBySlots' | 'buyAndHoldPct';
+const symValue = (r: SymbolSummary, k: SymKey): number | string | undefined =>
+  k === 'symbol' ? r.symbol : k === 'winRate' ? (r.trades ? r.wins / r.trades : undefined) : k === 'pnl' ? (r.trades ? r.pnl : undefined) : r[k];
+
 export function SymbolTable({ rows, selected, onSelect }: { rows: SymbolSummary[]; selected?: string; onSelect: (s: string) => void }) {
-  const [sort, setSort] = useState<'pnl' | 'trades' | 'watches'>('pnl');
-  const sorted = [...rows].sort((a, b) => (sort === 'pnl' ? b.pnl - a.pnl : b[sort] - a[sort]));
-  const th = (key: typeof sort, label: string) => (
-    <th className="r sortable" onClick={() => setSort(key)}>
-      {label}
-      {sort === key ? ' ↓' : ''}
-    </th>
-  );
+  const { sort, toggle } = useSort<SymKey>('pnl', 'desc', (k) => (k === 'symbol' ? 'asc' : 'desc'));
+  const sorted = [...rows].sort((a, b) => compare(symValue(a, sort.key), symValue(b, sort.key), sort.dir) || b.trades - a.trades);
+  const th = (k: SymKey, label: string, right = true) => <SortTh k={k} label={label} sort={sort} toggle={toggle} right={right} />;
   return (
     <div className="table-wrap sym-scroll">
       <table className="table sym-table">
         <thead>
           <tr>
-            <th>종목</th>
+            {th('symbol', '종목', false)}
             {th('pnl', '손익')}
             {th('trades', '거래')}
-            <th className="r">승률</th>
+            {th('winRate', '승률')}
             {th('watches', '1단계 도달')}
-            <th className="r">한도로 놓침</th>
-            <th className="r">단순보유</th>
+            {th('missedBySlots', '한도로 놓침')}
+            {th('buyAndHoldPct', '단순보유')}
           </tr>
         </thead>
         <tbody>

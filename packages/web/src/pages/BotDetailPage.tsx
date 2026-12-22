@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { describeUniverse, dirOf, isMultiSymbol, maxPositionsOf, positionValue, type Candle, type LevelLine, type TradeMarker } from '@auto-trader/core';
 import { api } from '../api';
-import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts';
+import { EquityChart, overlayIndicators, paneIndicators, PriceChart } from '../components/Charts';
 import { TradesTable } from '../components/Results';
 import { RuleBuilder } from '../components/RuleBuilder';
 import { Help, StrategyHelp } from '../components/Help';
@@ -52,6 +52,7 @@ export function BotDetailPage() {
 
   const pos = sym ? positions[sym] : undefined;
   const overlays = useMemo(() => (bot ? overlayIndicators(bot.strategy) : []), [bot?.strategy]);
+  const panes = useMemo(() => (bot ? paneIndicators(bot.strategy) : []), [bot?.strategy]);
   const markers = useMemo<TradeMarker[]>(() => {
     const ms: TradeMarker[] = [];
     for (const t of data?.trades ?? []) {
@@ -270,7 +271,7 @@ export function BotDetailPage() {
           )}
           <span className="mono">{fmt.num(sym ? prices[sym] : undefined, 4)}</span>
         </div>
-        {candles.length ? <PriceChart candles={candles} markers={markers} overlays={overlays} levels={levels} height={320} /> : <div className="empty">시세를 불러오는 중…</div>}
+        {candles.length ? <PriceChart candles={candles} markers={markers} overlays={overlays} panes={panes} levels={levels} height={320} /> : <div className="empty">시세를 불러오는 중…</div>}
       </section>
 
       <div className="two-col">
