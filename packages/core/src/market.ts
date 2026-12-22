@@ -52,10 +52,11 @@ export function createMarketData(getJson: GetJson) {
   }
 
   /** 기간 지정 과거 캔들 (1000개씩 페이지네이션). 마감되지 않은 마지막 봉은 제외 */
-  async function fetchKlineRange(symbol: string, interval: Timeframe, from: number, to: number, maxCandles = 50_000) {
+  async function fetchKlineRange(symbol: string, interval: Timeframe, from: number, to: number, maxCandles = 50_000, signal?: AbortSignal) {
     const out: Candle[] = [];
     let cursor = from;
     while (cursor < to && out.length < maxCandles) {
+      throwIfAborted(signal);
       const batch = await fetchKlines(symbol, interval, { startTime: cursor, endTime: to, limit: 1000 });
       if (!batch.length) break;
       out.push(...batch);
@@ -120,12 +121,27 @@ export function createMarketData(getJson: GetJson) {
 
 export type MarketData = ReturnType<typeof createMarketData>;
 
-/** 동시 실행 개수를 제한해 비동기 작업 (REST 가중치 한도 보호) */
-export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+/** 취소 오류 (화면에서는 오류가 아니라 '취소함'으로 보여줌) */
+export const CANCELLED_MSG = '백테스트를 취소했습니다';
+export function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    const err = new Error(CANCELLED_MSG);
+    err.name = 'AbortError';
+    throw err;
+  }
+}
+
+/** 동시 실행 개수를 제한해 비동기 작업 (REST 가중치 한도 보호). signal 이 취소되면 새 작업을 시작하지 않음 */
+export async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, i: number) => Promise<R>,
+  signal?: AbortSignal,
+): Promise<PromiseSettledResult<R>[]> {
   const out: PromiseSettledResult<R>[] = new Array(items.length);
   let next = 0;
   const worker = async () => {
-    while (next < items.length) {
+    while (next < items.length && !signal?.aborted) {
       const i = next++;
       try {
         out[i] = { status: 'fulfilled', value: await fn(items[i], i) };
@@ -155,6 +171,13 @@ export interface BacktestResponse {
   failed: string[];
 }
 
+/** 진행 상황: symbols(종목 고르는 중) → candles(시세 받는 중, done/total 종목) → compute(계산 중) */
+export interface BacktestProgress {
+  phase: 'symbols' | 'candles' | 'compute';
+  done: number;
+  total: number;
+}
+
 export const MAX_BACKTEST_SYMBOLS = 200;
 
 const seedOf = (s: string) => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
@@ -175,12 +198,17 @@ export async function runBacktestJob(
   deps: {
     market: MarketData;
     /** 캔들 받아오기 (기본: 거래소에서 바로). from 은 지표 준비 구간만큼 req.from 보다 앞 */
-    loadCandles?: (symbol: string, from: number, to: number) => Promise<Candle[]>;
+    loadCandles?: (symbol: string, from: number, to: number, signal?: AbortSignal) => Promise<Candle[]>;
     concurrency?: number;
+    /** 취소 신호 — 취소되면 남은 시세 요청을 멈추고 AbortError 를 던짐 */
+    signal?: AbortSignal;
+    onProgress?: (p: BacktestProgress) => void;
   },
 ): Promise<BacktestResponse & { data: Record<string, Candle[]> }> {
   const errors = blockingIssues(validateStrategy(strategy));
   if (errors.length) throw new Error(errors.map((e) => e.message).join(', '));
+  const { signal, onProgress } = deps;
+  onProgress?.({ phase: 'symbols', done: 0, total: 0 });
 
   // 대상 종목 (합성 데이터 + 전체 모드는 가짜 종목 이름)
   let symbols: string[];
@@ -194,15 +222,32 @@ export async function runBacktestJob(
     symbols = (await deps.market.resolveUniverse(strategy)).map((u) => u.symbol);
   }
   if (symbols.length > MAX_BACKTEST_SYMBOLS) symbols = symbols.slice(0, MAX_BACKTEST_SYMBOLS);
+  throwIfAborted(signal);
 
   // 지표 준비 구간: 기간 시작 전 과거 봉을 더 받아 지표·단계 상태만 진행 (합성 데이터는 생략)
   const warmFrom = req.source === 'synthetic' ? req.from : req.from - warmupBars(strategy) * TIMEFRAME_MS[strategy.timeframe];
-  const fetchRange = deps.loadCandles ?? ((symbol: string, from: number, to: number) => deps.market.fetchKlineRange(symbol, strategy.timeframe, from, to));
+  const fetchRange =
+    deps.loadCandles ??
+    ((symbol: string, from: number, to: number, sig?: AbortSignal) => deps.market.fetchKlineRange(symbol, strategy.timeframe, from, to, undefined, sig));
   const load =
     req.source === 'synthetic'
       ? (symbol: string) => Promise.resolve(syntheticRange(symbol, strategy.timeframe, req.from, req.to))
-      : (symbol: string) => fetchRange(symbol, warmFrom, req.to);
-  const results = await mapLimit(symbols, deps.concurrency ?? 6, load);
+      : (symbol: string) => fetchRange(symbol, warmFrom, req.to, signal);
+  let done = 0;
+  onProgress?.({ phase: 'candles', done, total: symbols.length });
+  const results = await mapLimit(
+    symbols,
+    deps.concurrency ?? 6,
+    async (sym) => {
+      try {
+        return await load(sym);
+      } finally {
+        onProgress?.({ phase: 'candles', done: ++done, total: symbols.length });
+      }
+    },
+    signal,
+  );
+  throwIfAborted(signal);
   const data: Record<string, Candle[]> = {};
   const failed: string[] = [];
   symbols.forEach((sym, i) => {
@@ -215,6 +260,10 @@ export async function runBacktestJob(
     throw new Error(first?.reason?.message ?? '해당 기간의 캔들 데이터가 없습니다');
   }
 
+  // 계산은 한 번에 돌아가므로, 그 전에 화면이 '계산 중'을 그릴 틈을 줌
+  onProgress?.({ phase: 'compute', done: 0, total: 0 });
+  await new Promise((r) => setTimeout(r, 30));
+  throwIfAborted(signal);
   const result = runPortfolioBacktest(strategy, data, { ...req.config, tradeFrom: req.source === 'synthetic' ? undefined : req.from });
   // 화면에는 백테스트 기간만 보여줌 (준비 구간 제외)
   if (req.source !== 'synthetic') for (const s of Object.keys(data)) data[s] = data[s].filter((c) => c.openTime >= req.from);

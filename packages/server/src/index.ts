@@ -58,11 +58,11 @@ app.get('/api/meta', async () => ({
 // ───────── 시세 ─────────
 const candleCache = new Map<string, { at: number; data: Candle[] }>();
 
-async function loadCandles(q: { symbol: string; timeframe: Timeframe; from: number; to: number }): Promise<Candle[]> {
+async function loadCandles(q: { symbol: string; timeframe: Timeframe; from: number; to: number }, signal?: AbortSignal): Promise<Candle[]> {
   const key = `${q.symbol}:${q.timeframe}:${q.from}:${q.to}`;
   const hit = candleCache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.data;
-  const data = await fetchKlineRange(q.symbol, q.timeframe, q.from, q.to);
+  const data = await fetchKlineRange(q.symbol, q.timeframe, q.from, q.to, 'mainnet', undefined, signal);
   candleCache.set(key, { at: Date.now(), data });
   while (candleCache.size > 400) candleCache.delete(candleCache.keys().next().value!);
   return data;
@@ -104,13 +104,19 @@ app.post('/api/universe', async (req) => {
 /** 최근 백테스트의 캔들 (종목별 차트를 나중에 불러오기 위해) */
 const runs = new Map<string, Record<string, Candle[]>>();
 
-app.post('/api/backtest', async (req) => {
+app.post('/api/backtest', async (req, reply) => {
   const body = req.body as BacktestRequest & { strategy?: Strategy; strategyId?: string };
   const strategy = body.strategy ?? (body.strategyId ? store.getStrategy(body.strategyId) : undefined);
   if (!strategy) throw new Error('전략이 필요합니다');
+  // 화면에서 취소하면(연결 끊김) 남은 시세 요청을 멈춤
+  const ac = new AbortController();
+  reply.raw.on('close', () => {
+    if (!reply.raw.writableFinished) ac.abort();
+  });
   const { data, ...res } = await runBacktestJob(strategy, body, {
     market: marketData('mainnet'),
-    loadCandles: (symbol, from, to) => loadCandles({ symbol, timeframe: strategy.timeframe, from, to }),
+    loadCandles: (symbol, from, to, signal) => loadCandles({ symbol, timeframe: strategy.timeframe, from, to }, signal),
+    signal: ac.signal,
   });
   runs.set(res.runId, data);
   while (runs.size > 5) runs.delete(runs.keys().next().value!);
