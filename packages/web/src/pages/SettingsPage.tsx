@@ -124,11 +124,15 @@ export function SettingsPage() {
         </p>
         <div className="form-grid">
           <label className="span2">
-            서버 주소
+            <span className="lbl">
+              서버 주소 <Help topic="serverUrl" />
+            </span>
             <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={standaloneBuild ? "https://내-매매-서버-주소" : "(같은 origin)"} />
           </label>
           <label className="span2">
-            APP_TOKEN
+            <span className="lbl">
+              APP_TOKEN <Help topic="appToken" />
+            </span>
             <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="서버 .env 의 APP_TOKEN" />
           </label>
         </div>
