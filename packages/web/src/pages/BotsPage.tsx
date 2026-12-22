@@ -111,14 +111,20 @@ export function BotsPage() {
             <select value={sid} onChange={(e) => setStrategyId(e.target.value)}>
               {strategies?.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} ({describeUniverse(s)} · {s.timeframe})
+                  {s.name}
                 </option>
               ))}
             </select>
+            {(() => {
+              const cur = strategies?.find((x) => x.id === sid);
+              return cur ? <span className="muted small">{describeUniverse(cur)} · {cur.timeframe} · {cur.side === 'long' ? '롱' : '숏'}</span> : null;
+            })()}
           </label>
           {mode === 'paper' && (
             <label>
-              가상 자산 (USDT)
+              <span className="lbl">
+                가상 자산 (USDT) <Help topic="paperCapital" />
+              </span>
               <NumInput min={0} value={capital} onChange={(v) => setCapital(v ?? 0)} />
             </label>
           )}

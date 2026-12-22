@@ -236,7 +236,9 @@ function TargetCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => vo
       <div className="form-grid">
         {mode === 'single' && (
           <label>
-            심볼
+            <span className="lbl">
+              심볼 <Help topic="symbol" />
+            </span>
             <input list="symbols" value={s.symbol} onChange={(e) => set({ symbol: e.target.value.toUpperCase().trim() })} />
             <datalist id="symbols">
               {POPULAR.map((p) => (
@@ -247,7 +249,9 @@ function TargetCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => vo
         )}
         {mode === 'list' && (
           <label className="span4">
-            종목 (쉼표·공백으로 구분, 앞쪽일수록 우선)
+            <span className="lbl">
+              종목 (쉼표·공백으로 구분, 앞쪽일수록 우선) <Help topic="symbolList" />
+            </span>
             <textarea
               rows={2}
               value={listText}
@@ -262,7 +266,9 @@ function TargetCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => vo
         {mode === 'all' && (
           <>
             <label>
-              기준 통화
+              <span className="lbl">
+                기준 통화 <Help topic="quoteCurrency" />
+              </span>
               <select value={u.quote ?? 'USDT'} onChange={(e) => setU({ quote: e.target.value })}>
                 {['USDT', 'USDC', 'FDUSD', 'BTC'].map((q) => (
                   <option key={q}>{q}</option>
@@ -270,15 +276,21 @@ function TargetCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => vo
               </select>
             </label>
             <label>
-              24시간 거래대금 하한
+              <span className="lbl">
+                24시간 거래대금 하한 <Help topic="minVolume" />
+              </span>
               <NumInput min={0} step={1_000_000} value={u.minQuoteVolume24h ?? 0} onChange={(v) => setU({ minQuoteVolume24h: v ?? 0 })} />
             </label>
             <label>
-              거래대금 상위 N 개
+              <span className="lbl">
+                거래대금 상위 N 개 <Help topic="topN" />
+              </span>
               <NumInput integer min={1} max={1000} value={u.maxSymbols ?? 100} onChange={(v) => setU({ maxSymbols: v ?? 100 })} />
             </label>
             <label>
-              제외 종목
+              <span className="lbl">
+                제외 종목 <Help topic="exclude" />
+              </span>
               <input
                 value={(u.exclude ?? []).join(', ')}
                 placeholder="예: BTCUSDT"

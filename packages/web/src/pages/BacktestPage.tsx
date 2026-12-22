@@ -92,13 +92,19 @@ export function BacktestPage() {
             <select value={strategyId} onChange={(e) => setParams({ strategy: e.target.value })}>
               {strategies?.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} ({describeUniverse(s)} · {s.timeframe})
+                  {s.name}
                 </option>
               ))}
             </select>
+            {(() => {
+              const cur = strategies?.find((x) => x.id === strategyId);
+              return cur ? <span className="muted small">{describeUniverse(cur)} · {cur.timeframe} · {cur.side === 'long' ? '롱' : '숏'}</span> : null;
+            })()}
           </label>
           <label>
-            시작일
+            <span className="lbl">
+              시작일 <Help topic="period" />
+            </span>
             <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           </label>
           <label>
@@ -120,22 +126,30 @@ export function BacktestPage() {
             ))}
           </div>
           <label>
-            데이터
+            <span className="lbl">
+              데이터 <Help topic="dataSource" />
+            </span>
             <select value={source} onChange={(e) => setSource(e.target.value as typeof source)}>
-              <option value="binance">Binance 실제 과거 시세</option>
-              <option value="synthetic">합성 데이터 (오프라인 데모)</option>
+              <option value="binance">실제 시세</option>
+              <option value="synthetic">합성 (데모)</option>
             </select>
           </label>
           <label>
-            초기 자본 (USDT)
+            <span className="lbl">
+              초기 자본 (USDT) <Help topic="capital" />
+            </span>
             <NumInput min={0} value={capital} onChange={(v) => setCapital(v ?? 0)} />
           </label>
           <label>
-            수수료 %
+            <span className="lbl">
+              수수료 % <Help topic="fee" />
+            </span>
             <NumInput min={0} step={0.01} value={feePct} onChange={(v) => setFeePct(v ?? 0)} />
           </label>
           <label>
-            슬리피지 %
+            <span className="lbl">
+              슬리피지 % <Help topic="slippage" />
+            </span>
             <NumInput min={0} step={0.01} value={slip} onChange={(v) => setSlip(v ?? 0)} />
           </label>
         </div>
