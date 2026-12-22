@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { describeUniverse, isMultiSymbol, type BacktestProgress, type BacktestResult, type Candle } from '@auto-trader/core';
 import { api } from '../api';
-import { EquityChart, overlayIndicators, PriceChart } from '../components/Charts';
+import { EquityChart, overlayIndicators, paneIndicators, PriceChart } from '../components/Charts';
 import { Help, StrategyHelp } from '../components/Help';
 import { LoadingOverlay, type OverlayStage } from '../components/LoadingOverlay';
 import { NumInput } from '../components/NumInput';
@@ -61,6 +61,7 @@ export function BacktestPage() {
   const multi = res ? res.result.symbols.length > 1 || (strategy ? isMultiSymbol(strategy) : false) : false;
 
   const overlays = useMemo(() => (strategy ? overlayIndicators(strategy) : []), [strategy]);
+  const panes = useMemo(() => (strategy ? paneIndicators(strategy) : []), [strategy]);
 
   const run = async () => {
     if (!strategyId) return;
@@ -252,13 +253,14 @@ export function BacktestPage() {
                 {multi && <span className="muted small">— 위 표에서 종목을 누르면 차트가 바뀝니다</span>}
                 <Help topic="chartLegend" />
               </div>
-              <PriceChart candles={chart.candles} markers={forChart.markers} overlays={overlays} stages={forChart.stages} levels={forChart.levels} />
+              <PriceChart candles={chart.candles} markers={forChart.markers} overlays={overlays} panes={panes} stages={forChart.stages} levels={forChart.levels} />
               {forChart.stages.length > 0 && (
                 <p className="muted small legend">
                   <span className="dot yellow" /> 숫자 = 단계 블록이 그 단계까지 충족된 봉 (1 = 지켜볼 자리) · 파랑/보라 화살표 = 진입 · TP/SL = 익절/손절 · 점선 = 손절가·목표가
                   {res.result.skipped > 0 && ` · 손절가가 이미 뚫려 건너뛴 신호 ${res.result.skipped}회`}
                 </p>
               )}
+              {panes.length > 0 && <p className="muted small legend">아래 칸 = RSI · 빨간 점선 70 (과매수) · 초록 점선 30 (과매도)</p>}
             </section>
           )}
           <section className="card">

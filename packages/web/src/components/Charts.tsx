@@ -35,7 +35,12 @@ function baseChart(el: HTMLElement, height: number): IChartApi {
   return createChart(el, {
     height,
     autoSize: true,
-    layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: '#8a94a6', fontFamily: 'inherit' },
+    layout: {
+      background: { type: ColorType.Solid, color: 'transparent' },
+      textColor: '#8a94a6',
+      fontFamily: 'inherit',
+      panes: { separatorColor: 'rgba(255,255,255,0.08)', separatorHoverColor: 'rgba(255,255,255,0.15)' },
+    },
     grid: { vertLines: { color: 'rgba(255,255,255,0.04)' }, horzLines: { color: 'rgba(255,255,255,0.04)' } },
     rightPriceScale: { borderColor: 'rgba(255,255,255,0.08)' },
     // 봉이 수천 개여도 fitContent 로 전체 기간이 보이도록 최소 간격을 낮춤
@@ -59,12 +64,35 @@ export function overlayIndicators(s: Strategy): IndicatorRef[] {
   return [...found.values()];
 }
 
+/** 가격 아래 별도 칸에 그릴 지표 — 지금은 RSI (30·70 기준선과 함께) */
+export function paneIndicators(s: Strategy): IndicatorRef[] {
+  const found = new Map<string, IndicatorRef>();
+  const visit = (op: Operand) =>
+    walkOperand(op, (o) => {
+      if (o.kind === 'indicator' && o.indicator.type === 'RSI') found.set(describeIndicator(o.indicator), o.indicator);
+    });
+  const walk = (n: RuleNode) => walkRuleOperands(n, visit);
+  walk(s.entry.rule);
+  walk(s.exit.rule);
+  (s.variables ?? []).forEach((v) => visit(v.value));
+  return [...found.values()];
+}
+
+/** RSI 칸 축 위아래 여백을 줄여 0~100 이 칸을 꽉 채우게 */
+function fitRsiPane(chart: IChartApi) {
+  chart.priceScale('right', 1).applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
+}
+
+/** RSI 칸 높이 */
+const PANE_HEIGHT = 130;
+
 export function PriceChart({
   candles,
   markers = [],
   overlays = [],
   stages = [],
   levels = [],
+  panes = [],
   height = 360,
 }: {
   candles: Candle[];
@@ -74,12 +102,16 @@ export function PriceChart({
   stages?: StageMarker[];
   /** 거래별 손절/목표가 점선 */
   levels?: BacktestResult['levels'];
+  /** 가격 아래 칸에 그릴 RSI (paneIndicators) */
+  panes?: IndicatorRef[];
+  /** 가격 칸 높이 (RSI 칸이 있으면 그만큼 전체가 더 커짐) */
   height?: number;
 }) {
+  const total = height + (panes.length ? PANE_HEIGHT : 0);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current || !candles.length) return;
-    const chart = baseChart(ref.current, height);
+    const chart = baseChart(ref.current, total);
     const series = chart.addSeries(CandlestickSeries, {
       upColor: '#22c993',
       downColor: '#f0506e',
@@ -153,10 +185,39 @@ export function PriceChart({
         l.setData(a === b ? [{ time: a, value: val }] : [{ time: a, value: val }, { time: b, value: val }]);
       }
     }
+    // RSI 칸: 0~100 고정 축 + 30·70 점선
+    panes.forEach((o, idx) => {
+      const values = computeIndicator(candles, o).value;
+      const line = chart.addSeries(
+        LineSeries,
+        {
+          color: OVERLAY_COLORS[(idx + 2) % OVERLAY_COLORS.length],
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: describeIndicator(o),
+          priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
+          autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+        },
+        1,
+      );
+      line.setData(candles.map((c, i) => ({ time: ts(c.openTime), value: values[i] })).filter((p) => Number.isFinite(p.value)));
+      if (idx === 0)
+        for (const [price, color] of [
+          [70, 'rgba(240,80,110,0.7)'],
+          [30, 'rgba(34,201,147,0.7)'],
+        ] as const)
+          line.createPriceLine({ price, color, lineStyle: 2, lineWidth: 1, axisLabelVisible: true, title: '' });
+    });
+    if (panes.length) {
+      chart.panes()[1]?.setHeight(PANE_HEIGHT);
+      fitRsiPane(chart);
+    }
+
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [candles, markers, overlays, stages, levels, height]);
-  return <div ref={ref} className="chart" style={{ height }} />;
+  }, [candles, markers, overlays, stages, levels, panes, total]);
+  return <div ref={ref} className="chart" style={{ height: total }} />;
 }
 
 export function EquityChart({ equity, baseline, height = 200 }: { equity: EquityPoint[]; baseline?: number; height?: number }) {
