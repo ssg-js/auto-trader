@@ -47,6 +47,8 @@ interface Props {
   trace?: EvalTrace;
   /** 청산 규칙에서만 '포지션' operand 허용 */
   allowPosition?: boolean;
+  /** 단계(순서) 블록 추가 버튼 숨김 (종목 조건) */
+  noSequence?: boolean;
 }
 
 export function RuleBuilder(props: Props) {
@@ -57,7 +59,7 @@ export function RuleBuilder(props: Props) {
     <DndProvider value={ctx}>
       <div className={`rule-root ${ctx?.dragId ? 'dragging-active' : ''}`} ref={rootRef}>
         {/* 드래그 중에는 미리보기 트리를 그린다 (놓기 전까지 실제 전략은 그대로) */}
-        <GroupBlock {...props} node={preview} depth={0} />
+        <GroupBlock {...props} node={preview} depth={0} inSequence={props.noSequence} />
       </div>
       {ghost}
     </DndProvider>

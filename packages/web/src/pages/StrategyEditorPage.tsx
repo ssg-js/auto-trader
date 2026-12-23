@@ -3,6 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   explainStrategy,
   ind,
+  newCondition,
+  newGroup,
+  ruleRoots,
   newStrategy,
   operandText,
   sequencesOf,
@@ -301,6 +304,8 @@ function TargetCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => vo
         )}
       </div>
 
+      <ScreenBox s={s} set={set} />
+
       <div className="form-grid basics">
         <label>
           <span className="lbl">
@@ -373,14 +378,50 @@ function TargetCard({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => vo
   );
 }
 
+/** 종목 조건: 대상 종목 중 '지금 이 조건을 통과한 종목'만 진입 후보 (당일 급등·거래량 급증 등) */
+const SCREEN_PRESETS = [
+  { label: '당일 10% 이상 상승', make: () => newCondition(ind('DAY_CHANGE'), '>=', { kind: 'value', value: 10 }) },
+  { label: '거래량 평소 5배 이상', make: () => newCondition(ind('RVOL', { days: 10 }), '>=', { kind: 'value', value: 5 }) },
+  { label: '당일 10% 이상 하락', make: () => newCondition(ind('DAY_CHANGE'), '<=', { kind: 'value', value: -10 }) },
+];
+
+function ScreenBox({ s, set }: { s: Strategy; set: (p: Partial<Strategy>) => void }) {
+  const screen = s.screen ?? newGroup('AND', []);
+  const on = screen.children.length > 0;
+  const add = (make: () => ReturnType<typeof newCondition>) => set({ screen: { ...screen, children: [...screen.children, make()] } });
+  return (
+    <div className={`screen-box ${on ? 'on' : ''}`}>
+      <div className="screen-head">
+        <b>종목 조건</b> <span className="muted small">(선택)</span> <Help topic="screen" />
+        <span className="spacer" />
+        {on && (
+          <button className="btn ghost sm" onClick={() => set({ screen: undefined })}>
+            모두 지우기
+          </button>
+        )}
+      </div>
+      <p className="muted small">
+        봉이 끝날 때마다 종목별로 확인해서, 지금 이 조건을 통과한 종목만 진입 후보가 됩니다. 보유 중인 종목의 청산에는 영향이 없습니다.
+      </p>
+      <div className="screen-presets">
+        {SCREEN_PRESETS.map((p) => (
+          <button key={p.label} className="chip" onClick={() => add(p.make)}>
+            + {p.label}
+          </button>
+        ))}
+      </div>
+      {on && <RuleBuilder node={screen} noSequence onChange={(g) => set({ screen: g.children.length ? g : undefined })} />}
+    </div>
+  );
+}
+
 // ───────────────────────── ② 변수 ─────────────────────────
 
 /** 변수가 전략 안에서 몇 번 쓰였는지 (지울 때 경고용) */
 function varUsage(s: Strategy, varId: string): number {
   let n = 0;
   const count = (o: Operand) => o.kind === 'var' && o.varId === varId && n++;
-  walkRuleOperands(s.entry.rule, count);
-  walkRuleOperands(s.exit.rule, count);
+  ruleRoots(s).forEach((r) => walkRuleOperands(r, count));
   for (const op of [s.exit.stopLossAt, s.exit.takeProfitAt]) if (op) walkOperand(op, count);
   for (const v of s.variables ?? []) if (v.id !== varId) walkOperand(v.value, count);
   return n;

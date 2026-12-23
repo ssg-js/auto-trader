@@ -1034,6 +1034,34 @@ textarea.json {
 .universe-foot p {
   margin: 0;
 }
+.screen-box {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+}
+.screen-box.on {
+  border-style: solid;
+}
+.screen-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.screen-head .spacer {
+  flex: 1;
+}
+.screen-box > p {
+  margin: 6px 0 8px;
+}
+.screen-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.screen-box .rule-root {
+  margin-top: 10px;
+}
 .universe-preview {
   display: flex;
   flex-wrap: wrap;

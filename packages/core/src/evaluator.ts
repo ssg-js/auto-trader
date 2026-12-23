@@ -322,8 +322,11 @@ export function decideOnClose(strategy: Strategy, ctx: EvalContext, withTrace = 
   const trace: EvalTrace | undefined = withTrace ? {} : undefined;
   ctx.vars ??= varMap(strategy);
   if (!ctx.position) {
+    // 진입 조건을 먼저 평가해 단계 블록 상태는 종목 조건과 상관없이 진행시킨다
     const ok = evalNode(strategy.entry.rule, ctx, trace);
-    if (!ok) return { action: 'hold', trace };
+    // 종목 조건: 지금 이 종목이 대상에 드는지 (예: 당일 급등 + 거래량 급증)
+    const screened = !strategy.screen || !hasActiveRules(strategy.screen) || evalNode(strategy.screen, ctx, trace);
+    if (!ok || !screened) return { action: 'hold', trace };
     // 손절가·목표가를 식으로 정했다면 신호가 난 이 봉에서 계산해 고정
     const at = (op?: Operand) => {
       if (!op) return undefined;

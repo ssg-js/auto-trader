@@ -12,7 +12,7 @@ import {
   type StageEvent,
 } from './evaluator';
 import { computeMetrics, type Metrics } from './metrics';
-import { maxPositionsOf, TIMEFRAME_MS, type Candle, type Operand, type EquityPoint, type ExitReason, type Position, type SequenceStates, type Sizing, type Strategy, type Trade } from './types';
+import { maxPositionsOf, ruleRoots, TIMEFRAME_MS, type Candle, type Operand, type EquityPoint, type ExitReason, type Position, type SequenceStates, type Sizing, type Strategy, type Trade } from './types';
 
 export interface BacktestConfig {
   initialCapital: number; // USDT
@@ -33,8 +33,7 @@ export function warmupBars(strategy: Strategy): number {
     walkOperand(op, (o) => {
       if (o.kind === 'indicator') need = Math.max(need, indicatorWarmupBars(o.indicator, tf) + (o.offset ?? 0));
     });
-  walkRuleOperands(strategy.entry.rule, visit);
-  walkRuleOperands(strategy.exit.rule, visit);
+  ruleRoots(strategy).forEach((r) => walkRuleOperands(r, visit));
   (strategy.variables ?? []).forEach((v) => visit(v.value));
   if (strategy.exit.stopLossAt) visit(strategy.exit.stopLossAt);
   if (strategy.exit.takeProfitAt) visit(strategy.exit.takeProfitAt);

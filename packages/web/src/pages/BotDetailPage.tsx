@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { describeUniverse, dirOf, isMultiSymbol, maxPositionsOf, positionValue, type Candle, type LevelLine, type TradeMarker } from '@auto-trader/core';
+import { describeUniverse, dirOf, hasScreen, isMultiSymbol, maxPositionsOf, positionValue, type Candle, type LevelLine, type TradeMarker } from '@auto-trader/core';
 import { api } from '../api';
 import { EquityChart, overlayIndicators, paneIndicators, PriceChart } from '../components/Charts';
 import { TradesTable } from '../components/Results';
@@ -281,6 +281,15 @@ export function BotDetailPage() {
           </h3>
           {trace ? (
             <OperandScopeProvider strategy={bot.strategy}>
+              {!pos && hasScreen(bot.strategy) && (
+                <>
+                  <div className="muted small">종목 조건</div>
+                  <RuleBuilder node={bot.strategy.screen!} trace={trace} />
+                  <div className="muted small" style={{ marginTop: 8 }}>
+                    진입 조건
+                  </div>
+                </>
+              )}
               <RuleBuilder node={pos ? bot.strategy.exit.rule : bot.strategy.entry.rule} trace={trace} allowPosition={!!pos} />
             </OperandScopeProvider>
           ) : (
