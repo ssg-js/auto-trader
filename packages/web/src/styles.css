@@ -342,6 +342,12 @@ code,
     color: var(--text);
   }
 }
+.chip.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(122, 162, 255, 0.12);
+  font-weight: 600;
+}
 .chip-warn {
   color: var(--warn);
   border-color: rgba(245, 185, 66, 0.5);
@@ -1909,5 +1915,51 @@ label.inline input {
 @media (prefers-reduced-motion: reduce) {
   .progress.indeterminate .progress-fill {
     animation-duration: 3s;
+  }
+}
+
+/* 잠깐 떴다 사라지는 알림 (components/Toast.tsx) */
+.toaster {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(28px + env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 60;
+}
+.toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+  color: var(--text);
+  font-size: 13.5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  animation: toast-in 0.22s ease-out;
+}
+.toast.leaving {
+  animation: toast-out 0.22s ease-in forwards;
+}
+.toast-ok {
+  color: var(--up);
+  font-weight: 700;
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(12px); }
+}
+@media (max-width: 760px) {
+  /* 하단 탭 바로 위에 뜨게 */
+  .toaster {
+    bottom: calc(80px + env(safe-area-inset-bottom));
   }
 }

@@ -37,6 +37,12 @@ export function BacktestPage() {
   const [feePct, setFeePct] = useState(0.1);
   const [slip, setSlip] = useState(0.05);
   const [running, setRunning] = useState(false);
+  // 지금 기간이 빠른 선택(오늘까지 n일)과 같으면 그 버튼을 켠다. 직접 고른 기간이면 아무것도 안 켬
+  const activePreset = useMemo(() => {
+    const today = fmt.date(Date.now());
+    if (to !== today) return undefined;
+    return PRESETS.find(([, d]) => fmt.date(Date.now() - d * DAY) === from)?.[1];
+  }, [from, to]);
   const [err, setErr] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [overlay, setOverlay] = useState<{ stage: OverlayStage; progress?: BacktestProgress; startedAt: number } | null>(null);
@@ -172,7 +178,8 @@ export function BacktestPage() {
             {PRESETS.map(([l, d]) => (
               <button
                 key={l}
-                className="chip"
+                className={`chip${activePreset === d ? ' on' : ''}`}
+                aria-pressed={activePreset === d}
                 onClick={() => {
                   setTo(fmt.date(Date.now()));
                   setFrom(fmt.date(Date.now() - d * DAY));
