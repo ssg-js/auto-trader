@@ -15,6 +15,7 @@ import {
   computeIndicator,
   describeIndicator,
   INDICATORS,
+  ruleRoots,
   walkOperand,
   walkRuleOperands,
   type BacktestResult,
@@ -58,8 +59,7 @@ export function overlayIndicators(s: Strategy): IndicatorRef[] {
         found.set(describeIndicator(o.indicator), o.indicator);
     });
   const walk = (n: RuleNode) => walkRuleOperands(n, visit);
-  walk(s.entry.rule);
-  walk(s.exit.rule);
+  ruleRoots(s).forEach(walk);
   (s.variables ?? []).forEach((v) => visit(v.value));
   return [...found.values()];
 }
@@ -72,8 +72,7 @@ export function paneIndicators(s: Strategy): IndicatorRef[] {
       if (o.kind === 'indicator' && o.indicator.type === 'RSI') found.set(describeIndicator(o.indicator), o.indicator);
     });
   const walk = (n: RuleNode) => walkRuleOperands(n, visit);
-  walk(s.entry.rule);
-  walk(s.exit.rule);
+  ruleRoots(s).forEach(walk);
   (s.variables ?? []).forEach((v) => visit(v.value));
   return [...found.values()];
 }

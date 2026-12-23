@@ -233,6 +233,13 @@ export interface Strategy {
   symbol: string;
   /** 없으면 single (symbol 사용) */
   universe?: Universe;
+  /**
+   * 종목 조건 (① 무엇을 거래할까): 대상 종목 중 '지금 이 조건을 통과한 종목'만 진입 후보가 된다.
+   * 예) 당일 10% 이상 상승 + 거래량 평소 5배 이상. 봉마다 종목별로 다시 확인 (그날 조건이 맞는 종목만).
+   * 진입 조건(단계 블록 등)은 이 조건과 상관없이 계속 진행되고, 진입하는 순간에만 이 조건을 본다.
+   * 보유 중인 포지션의 청산에는 영향 없음. 비었거나 없으면 모든 종목 통과.
+   */
+  screen?: GroupNode;
   /** 이름 붙인 계산값 (조건·손절·익절에서 재사용) */
   variables?: Variable[];
   /** 동시에 보유할 수 있는 최대 종목 수 (기본: 단일 1, 여러 종목 3). 같은 종목은 1포지션만 */
@@ -292,6 +299,14 @@ export interface EquityPoint {
 export type EvalTrace = Record<string, { result: boolean; left?: number; right?: number; stage?: number; total?: number }>;
 
 // ───────────────────────── 대상 종목 헬퍼 ─────────────────────────
+
+/** 종목 조건이 실제로 켜져 있는지 */
+export const hasScreen = (s: Pick<Strategy, 'screen'>) => !!s.screen?.children.some((c) => !c.disabled);
+
+/** 전략 안의 모든 규칙 트리 (지표·변수 사용처를 훑을 때) */
+export function ruleRoots(s: Pick<Strategy, 'entry' | 'exit' | 'screen'>): GroupNode[] {
+  return [s.entry.rule, s.exit.rule, ...(s.screen ? [s.screen] : [])];
+}
 
 export const universeMode = (s: Pick<Strategy, 'universe'>) => s.universe?.mode ?? 'single';
 export const isMultiSymbol = (s: Pick<Strategy, 'universe'>) => universeMode(s) !== 'single';

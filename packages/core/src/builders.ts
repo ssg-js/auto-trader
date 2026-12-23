@@ -1,5 +1,5 @@
 import { defaultIndicatorRef, INDICATORS } from './indicators';
-import { sequencesOf, walkOperand } from './tree';
+import { sequencesOf, walkOperand, walkRuleOperands } from './tree';
 import {
   CALC_OPS,
   CANDLE_PATTERNS,
@@ -321,6 +321,22 @@ export function validateStrategy(s: Strategy): ValidationIssue[] {
   };
   walk(s.entry.rule, 'entry.rule');
   walk(s.exit.rule, 'exit.rule');
+  if (s.screen) {
+    walk(s.screen, 'screen');
+    // 종목 조건은 '지금 이 종목이 대상인가'만 본다: 단계 블록·포지션 값은 쓸 수 없음
+    const bad = (n: RuleNode): string | null => {
+      if (n.type === 'sequence') return '종목 조건에는 단계 블록을 넣을 수 없습니다 (진입 조건에 넣으세요)';
+      if (n.type === 'group') return n.children.map(bad).find(Boolean) ?? null;
+      if (n.type === 'condition') {
+        let pos = false;
+        walkRuleOperands(n, (o) => (pos ||= o.kind === 'position'));
+        if (pos) return '종목 조건에는 보유 포지션 값을 쓸 수 없습니다';
+      }
+      return null;
+    };
+    const msg = bad(s.screen);
+    if (msg) issues.push({ path: 'screen', message: msg });
+  }
   return issues;
 }
 

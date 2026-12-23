@@ -367,6 +367,54 @@ test('준비 구간: 기간 앞 과거 봉으로 지표만 계산, 매매·자�
   assert.ok(r.trades.length > 0);
 });
 
+test('종목 조건: 통과한 종목·시점에만 진입, 진입 조건 안의 필터와 결과가 같음', () => {
+  const filter = () => [newCondition(ind('DAY_CHANGE'), '>=', val(0.3)), newCondition(ind('RVOL', { days: 3 }), '>=', val(0.9))];
+  let kept = 0;
+  let all = 0;
+  for (const base of strategyTemplates()) {
+    const cs = syntheticCandles(5000, base.timeframe, 7);
+    // 예전 방식: 진입 조건 그룹 안에 필터를 같이 넣음 / 새 방식: 종목 조건으로 분리
+    const inEntry = { ...base, entry: { ...base.entry, rule: newGroup('AND', [...base.entry.rule.children, ...filter()]) } };
+    const screened = { ...base, screen: newGroup('AND', filter()) };
+    const a = runBacktest(inEntry, cs);
+    const b = runBacktest(screened, cs);
+    assert.deepEqual(
+      b.trades.map((t) => [t.entryTime, t.exitTime, t.exitReason]),
+      a.trades.map((t) => [t.entryTime, t.exitTime, t.exitReason]),
+      base.name,
+    );
+    kept += b.trades.length;
+    all += runBacktest(base, cs).trades.length;
+  }
+  assert.ok(kept > 0 && kept < all, `${kept} / ${all}`);
+  const cs = syntheticCandles(1500, '1h', 7);
+  const dc = dayChange(cs);
+  const base = strategyTemplates().find((t) => t.name.includes('로스 카메론') && t.side === 'long')!;
+  const screened = { ...base, screen: newGroup('AND', filter()) };
+  assert.equal(warmupBars(screened), Math.max(warmupBars(base), 4 * 24));
+
+  // 단순 진입(항상 참) + 종목 조건 → 신호 봉(체결 전 봉)의 당일 등락률이 모두 기준 이상
+  const always = newStrategy({
+    entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(0))]), sizing: { type: 'percentOfEquity', value: 10 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 1, takeProfitPct: 1 },
+    screen: newGroup('AND', [newCondition(ind('DAY_CHANGE'), '>=', val(1))]),
+  });
+  const r = runBacktest(always, cs, { feeRate: 0, slippagePct: 0 });
+  assert.ok(r.trades.length > 0);
+  for (const t of r.trades) {
+    const i = cs.findIndex((c) => c.openTime === t.entryTime);
+    assert.ok(dc[i - 1] >= 1, `신호 봉 당일 등락 ${dc[i - 1]}`);
+  }
+  // 꺼진(disabled) 조건만 있으면 종목 조건 없음과 같음
+  const off = { ...always, screen: newGroup('AND', [{ ...newCondition(ind('DAY_CHANGE'), '>=', val(99)), disabled: true }]) };
+  assert.equal(runBacktest(off, cs).trades.length, runBacktest({ ...always, screen: undefined }, cs).trades.length);
+  // 단계 블록·포지션 값은 종목 조건에 못 넣음
+  assert.ok(validateStrategy({ ...always, screen: newGroup('AND', [newSequence()]) }).some((i) => i.path === 'screen'));
+  // 설명에 종목 조건이 따로 나옴
+  const e = explainStrategy(screened);
+  assert.ok(e.screen.length === 3 && e.screen.some((l) => l.text.includes('당일')));
+});
+
 test('여러 종목: 동시 보유 한도, 우선순위, 자산 정합성', () => {
   // 세 종목 모두 봉0 마감에 신호 → 봉1 시가 진입. 한도 2 → 목록 순서상 앞 2개만
   const up = (base: number) => mk([base, base, base * 1.1, base * 1.2]).map((c, i, a) => ({ ...c, open: i ? a[i - 1].close : c.close }));

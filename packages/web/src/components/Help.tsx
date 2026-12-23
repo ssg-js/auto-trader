@@ -171,6 +171,15 @@ export function StrategyGuide({ strategy }: { strategy: Strategy }) {
         </ol>
       </section>
 
+      {e.screen.length > 0 && (
+        <section>
+          <h3>
+            종목 조건 <span className="muted small">— 지금 이 조건을 통과한 종목만 진입</span>
+          </h3>
+          <Lines lines={e.screen} />
+        </section>
+      )}
+
       <section>
         <h3>
           <span className={long ? 'up' : 'down'}>{long ? '매수(롱)' : '숏'} 진입 조건</span>{' '}

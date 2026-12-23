@@ -1,4 +1,4 @@
-import { describeRule, describeUniverse, uid, varNames, type Strategy } from '@auto-trader/core';
+import { describeRule, describeUniverse, hasScreen, uid, varNames, type Strategy } from '@auto-trader/core';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { StrategyHelp } from '../components/Help';
@@ -49,6 +49,11 @@ export function StrategiesPage() {
             </div>
             {s.description && <p className="muted small">{s.description}</p>}
             <div className="rule-summary">
+              {hasScreen(s) && (
+                <div>
+                  <b className="muted">종목</b> <code>{describeRule(s.screen!, varNames(s))}</code>
+                </div>
+              )}
               <div>
                 <b className={s.side === 'short' ? 'down' : 'up'}>진입</b> <code>{describeRule(s.entry.rule, varNames(s))}</code>
               </div>

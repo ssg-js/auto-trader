@@ -2,6 +2,7 @@ import { INDICATORS } from './indicators';
 import { PATTERN_LABEL } from './describe';
 import { walkOperand, walkRuleOperands } from './tree';
 import {
+  hasScreen,
   isMultiSymbol,
   maxPositionsOf,
   universeMode,
@@ -33,6 +34,8 @@ export interface StrategyExplanation {
   headline: string;
   /** 기본 정보 표 */
   facts: { label: string; value: string }[];
+  /** 종목 조건 (지금 대상에 드는 종목만 진입). 없으면 빈 배열 */
+  screen: ExplainLine[];
   /** 진입 조건 트리 */
   entry: ExplainLine[];
   /** 청산 방법 (먼저 오는 것으로 청산) */
@@ -280,7 +283,10 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
 
   const entry: ExplainLine[] = [];
   explainGroup(s.entry.rule, 0, entry);
+  const screen: ExplainLine[] = [];
+  if (hasScreen(s)) explainGroup(s.screen!, 0, screen);
   const hints = new Set<string>();
+  if (s.screen) indicatorHints(s.screen, hints);
   indicatorHints(s.entry.rule, hints);
   indicatorHints(s.exit.rule, hints);
   for (const op of [s.exit.stopLossAt, s.exit.takeProfitAt, ...(s.variables ?? []).map((v) => v.value)]) if (op) addHint(op, hints);
@@ -334,6 +340,8 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
   // ── 흐름 ──
   const flow: string[] = [];
   flow.push(`${tf}이 하나 끝날 때마다 ${multi ? '대상 종목 각각의' : s.symbol} 차트를 확인합니다. 봉이 진행 중일 때는 진입 판단을 하지 않습니다 (중간의 흔들림에 속지 않기 위해).`);
+  if (screen.length)
+    flow.push('먼저 그 종목이 지금 "종목 조건"을 통과하는지 봅니다. 통과한 종목만 진입 후보가 되고, 통과하지 못한 종목은 진입 조건이 맞아도 들어가지 않습니다. 진입 조건의 단계 진행은 종목 조건과 상관없이 계속 이어집니다.');
   flow.push(`진입 조건이 참이 되면 그 봉이 끝난 가격(= 다음 봉 시작 가격)으로 ${long ? '매수(롱)' : '공매도(숏)'}합니다. 진입 금액은 ${sizing}입니다.`);
   if (multi)
     flow.push(
@@ -360,6 +368,7 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
 
   const facts = [
     { label: '대상 종목', value: universeText(s) },
+    ...(screen.length ? [{ label: '종목 조건', value: '아래 "종목 조건"을 통과한 종목만 (봉마다 다시 확인)' }] : []),
     { label: '봉 주기', value: tf },
     { label: '방향', value: long ? '롱 — 가격이 오르면 수익' : '숏 — 가격이 내리면 수익' },
     { label: '1회 진입 금액', value: sizing },
@@ -372,11 +381,11 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
     ex.trailingStopPct ? '트레일링 스탑' : '',
     ex.rule.children.some((c) => !c.disabled) ? '지표 규칙' : '',
   ].filter(Boolean);
-  const where = multi ? `여러 종목의 ${tf}에서` : `${s.symbol} ${tf}에서`;
+  const where = (multi ? `여러 종목의 ${tf}에서` : `${s.symbol} ${tf}에서`) + (screen.length ? ' 종목 조건을 통과한 종목만,' : '');
   const headline = `${where} 진입 조건이 맞으면 ${long ? '롱(매수)' : '숏(공매도)'}으로 들어가고, ${
     exitNames.length ? `${exitNames.join(' · ')} 중 먼저 오는 것으로 정리합니다.` : '청산 조건이 아직 없습니다.'
   }`;
 
   const variables = (s.variables ?? []).map((v) => ({ name: v.name || '이름 없는 변수', text: operandText(v.value) }));
-  return { headline, facts, entry, exit, flow, example, indicatorNotes: [...hints], variables, cautions };
+  return { headline, facts, screen, entry, exit, flow, example, indicatorNotes: [...hints], variables, cautions };
 }
