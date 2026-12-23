@@ -80,6 +80,17 @@ https://auto-trader-rust.vercel.app — `master` 에 push 하면 자동으로 �
 - 휴대폰: 주소를 열고 "홈 화면에 추가" 하면 앱처럼 실행 (PWA)
 - 로컬에서 같은 결과물 만들기: `npm run build:vercel`
 
+### 매매 서버 배포 (봇)
+
+봇은 창을 닫아도 계속 시세를 봐야 해서 항상 켜진 서버가 필요합니다. 저장소 루트의 `Dockerfile` 로 어디든 띄울 수 있습니다.
+
+- 환경변수: `APP_TOKEN`(16자 이상 필수, `openssl rand -hex 24`), 필요하면 `ALLOWED_ORIGINS`. 나머지는 `packages/server/.env.example` 참고
+- 디스크: `/data` 에 볼륨을 붙여야 전략·봇 상태·거래 기록이 재시작 후에도 남음
+- 지역: **미국 지역은 Binance 가 막음(HTTP 451)** → 도쿄·싱가포르 등 아시아 지역
+- 운영 모드(`NODE_ENV=production`, Dockerfile 기본)는 비밀번호가 없으면 켜지지 않고, Vercel 웹·모바일 앱 주소에서 온 요청만 받음
+- 재시작·재배포하면 실행 중이던 봇은 자동으로 다시 시작됨 (과거 봉으로 상태를 다시 맞춘 뒤 이어서 감시)
+- 연결: 웹 설정 → 서버 연결에 주소(https://…)와 APP_TOKEN → "이 기기의 전략을 서버로"로 브라우저에 있던 전략 복사
+
 ### 모바일 앱 (iOS / Android)
 
 같은 React 코드를 [Capacitor](https://capacitorjs.com) 로 감쌉니다.

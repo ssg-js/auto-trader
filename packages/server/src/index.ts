@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -19,11 +20,24 @@ import { BotManager, LIVE_CONFIRM_PHRASE, type CreateBotInput } from './bots/man
 import { config } from './config';
 import { Store } from './store';
 
+// ───────── 기동 전 안전 점검 ─────────
+// 인터넷에 공개되는 운영 서버, 실전 매매가 켜진 서버는 접속 비밀번호(APP_TOKEN) 없이 켜지지 않음
+const MIN_TOKEN = 16;
+const refuse = (msg: string) => {
+  console.error(`\n[시작 거부] ${msg}\n`);
+  process.exit(1);
+};
+if ((config.production || config.live.enabled) && config.appToken.length < MIN_TOKEN)
+  refuse(
+    `${config.live.enabled ? '실전 매매(LIVE_TRADING_ENABLED)가 켜져' : '운영 모드(NODE_ENV=production)라'} APP_TOKEN 이 필요합니다. ` +
+      `${MIN_TOKEN}자 이상 무작위 값으로 설정하세요 (예: openssl rand -hex 24).`,
+  );
+
 const store = new Store();
 const bots = new BotManager(store);
 const app = Fastify({ logger: { level: 'info' } });
 
-await app.register(cors, { origin: true });
+await app.register(cors, { origin: config.allowedOrigins ?? true });
 await app.register(websocket);
 
 // ───────── 인증 (APP_TOKEN 설정 시) ─────────
@@ -31,8 +45,16 @@ app.addHook('onRequest', async (req, reply) => {
   if (!config.appToken || req.url === '/api/health') return;
   const header = req.headers.authorization?.replace(/^Bearer /, '');
   const query = (req.query as Record<string, string> | undefined)?.token;
-  if (header !== config.appToken && query !== config.appToken) return reply.code(401).send({ error: 'unauthorized' });
+  if (!sameToken(header) && !sameToken(query)) return reply.code(401).send({ error: '접속 비밀번호(APP_TOKEN)가 맞지 않습니다' });
 });
+
+/** 글자를 하나씩 비교하면 걸린 시간으로 비밀번호를 추측할 수 있어 → 항상 같은 시간에 비교 */
+function sameToken(v: string | undefined) {
+  if (!v) return false;
+  const a = createHash('sha256').update(v).digest();
+  const b = createHash('sha256').update(config.appToken).digest();
+  return timingSafeEqual(a, b);
+}
 
 app.setErrorHandler((err, _req, reply) => {
   const e = err as Error & { statusCode?: number };
@@ -174,5 +196,6 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 await app.listen({ port: config.port, host: '0.0.0.0' });
+app.log.info(`접속 허용: ${config.allowedOrigins?.join(', ') ?? '모두 (개발 모드)'} · 비밀번호: ${config.appToken ? '설정됨' : '없음'}`);
 app.log.info(`live trading: ${config.live.enabled ? 'ENABLED' : 'disabled'} · testnet: ${config.binance.testnet}`);
 await bots.resume();

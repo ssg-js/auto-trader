@@ -3,6 +3,8 @@ import type { Strategy } from '@auto-trader/core';
 import { api, connection } from '../api';
 import { Help } from '../components/Help';
 import { SyncCard } from '../components/SyncCard';
+import { toast } from '../components/Toast';
+import { localDb } from '../local/sync';
 import { useMeta } from '../hooks';
 
 const standaloneBuild = import.meta.env.VITE_STANDALONE === '1';
@@ -47,13 +49,17 @@ export function SettingsPage() {
   };
 
   const save = async () => {
-    connection.serverUrl = url;
-    connection.token = token;
+    // 연결에 실패하면 원래 값으로 되돌림 (틀린 주소·비밀번호가 남아 화면이 서버 모드로 바뀌지 않게)
+    const prev = { url: connection.serverUrl, token: connection.token };
+    connection.serverUrl = url.trim().replace(/\/+$/, '');
+    connection.token = token.trim();
     try {
       await api.meta();
       setStatus('연결 성공 — 새로고침합니다');
       setTimeout(() => window.location.reload(), 600);
     } catch (e) {
+      connection.serverUrl = prev.url;
+      connection.token = prev.token;
       setStatus(`연결 실패: ${(e as Error).message}`);
     }
   };
@@ -85,6 +91,7 @@ export function SettingsPage() {
       )}
 
       {connection.browserMode && <SyncCard />}
+      {standaloneBuild && !connection.browserMode && <MoveLocalCard />}
 
       <section className="card">
         <h3>전략 백업</h3>
@@ -171,5 +178,43 @@ export function SettingsPage() {
         </section>
       )}
     </div>
+  );
+}
+
+/** 서버에 연결한 뒤: 브라우저 모드 때 이 기기에 저장해 둔 전략을 서버로 복사 (이 기기 사본은 그대로 둠) */
+function MoveLocalCard() {
+  const [list] = useState(() => Object.values(localDb.all()));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string>();
+  if (!list.length) return null;
+  const move = async () => {
+    setBusy(true);
+    setMsg(undefined);
+    try {
+      const n = await api.importStrategies(list);
+      toast(`전략 ${n}개를 서버로 옮겼습니다`);
+      setMsg(`${n}개 옮김. 같은 전략은 서버 쪽을 덮어씁니다. 다시 눌러도 중복으로 생기지 않습니다.`);
+    } catch (e) {
+      setMsg(`옮기지 못했습니다: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card">
+      <h3>
+        이 기기의 전략을 서버로 <Help topic="moveToServer" />
+      </h3>
+      <p className="muted small">
+        브라우저 모드에서 이 기기에 저장해 둔 전략이 {list.length}개 있습니다 ({list.map((x) => x.name).slice(0, 3).join(', ')}
+        {list.length > 3 ? ' …' : ''}). 서버로 옮기면 봇에서 쓸 수 있고, 서버에 연결한 다른 기기에서도 보입니다.
+      </p>
+      <div className="row-end">
+        {msg && <span className="small muted">{msg}</span>}
+        <button className="btn primary" disabled={busy} onClick={move}>
+          {busy ? '옮기는 중…' : `전략 ${list.length}개 서버로 옮기기`}
+        </button>
+      </div>
+    </section>
   );
 }
