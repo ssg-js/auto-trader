@@ -21,6 +21,7 @@ import {
 } from '@auto-trader/core';
 import { api } from '../api';
 import { Help, StrategyHelp } from '../components/Help';
+import { toast } from '../components/Toast';
 import { NumInput } from '../components/NumInput';
 import { OperandEditor, OperandScopeProvider } from '../components/OperandEditor';
 import { RuleBuilder } from '../components/RuleBuilder';
@@ -67,6 +68,7 @@ export function StrategyEditorPage() {
     try {
       const { strategy } = await api.saveStrategy(s, isNew);
       setS(strategy);
+      toast('저장되었습니다');
       if (then === 'backtest') nav(`/backtest?strategy=${strategy.id}`);
       else if (isNew) nav(`/strategies/${strategy.id}`, { replace: true });
     } catch (e) {

@@ -1,5 +1,6 @@
 import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { api } from './api';
+import { Toaster } from './components/Toast';
 import { MetaContext, useAsync } from './hooks';
 import { BacktestPage } from './pages/BacktestPage';
 import { BotDetailPage } from './pages/BotDetailPage';
@@ -56,6 +57,7 @@ export function App() {
               <Route path="/settings" element={<SettingsPage />} />
             </Routes>
           </main>
+          <Toaster />
         </div>
       </HashRouter>
     </MetaContext.Provider>
