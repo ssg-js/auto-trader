@@ -26,11 +26,13 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
+/* 높이를 화면에 딱 맞추면(height:100%) 내용이 짧은 화면에서 아이폰 Safari 가
+   주소창이 접혔다 펴질 때 하단바 위치를 잘못 잡는다 → 최소 높이만 준다 */
 html,
 body,
 #root {
   margin: 0;
-  height: 100%;
+  min-height: 100%;
   background: var(--bg);
   color: var(--text);
   font:
@@ -90,7 +92,8 @@ code,
 /* ───── 레이아웃: 데스크톱 사이드바 / 모바일 하단 탭 ───── */
 .shell {
   display: flex;
-  min-height: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
 }
 .nav {
   width: 210px;
@@ -135,7 +138,14 @@ code,
 }
 .nav-icon {
   width: 18px;
-  text-align: center;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.nav-svg {
+  display: block;
 }
 .nav-foot {
   margin-top: auto;
@@ -217,13 +227,21 @@ code,
     display: none;
   }
   .nav-item {
+    flex: 1 1 0;
+    max-width: 88px;
     flex-direction: column;
-    gap: 0;
+    gap: 3px;
     font-size: 11px;
-    padding: 6px 12px;
+    line-height: 1.2;
+    padding: 7px 4px 6px;
   }
   .nav-icon {
-    font-size: 16px;
+    width: 20px;
+    height: 20px;
+  }
+  .nav-svg {
+    width: 20px;
+    height: 20px;
   }
   .main {
     padding: calc(14px + env(safe-area-inset-top)) 14px 90px;

@@ -1,5 +1,7 @@
-import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api';
+import { NavIcon } from './components/NavIcon';
 import { Toaster } from './components/Toast';
 import { MetaContext, useAsync } from './hooks';
 import { BacktestPage } from './pages/BacktestPage';
@@ -10,17 +12,30 @@ import { StrategiesPage } from './pages/StrategiesPage';
 import { StrategyEditorPage } from './pages/StrategyEditorPage';
 
 const NAV = [
-  ['/strategies', '전략', '◇'],
-  ['/backtest', '백테스트', '◷'],
-  ['/bots', '봇', '▶'],
-  ['/settings', '설정', '⚙'],
+  ['/strategies', '전략', 'strategies'],
+  ['/backtest', '백테스트', 'backtest'],
+  ['/bots', '봇', 'bots'],
+  ['/settings', '설정', 'settings'],
 ] as const;
+
+/**
+ * 화면을 옮기면 맨 위로. 긴 화면(전략 목록)을 내려 둔 채 짧은 화면(백테스트·봇)으로 가면
+ * 아이폰 Safari 가 남은 스크롤 위치를 억지로 줄이면서 하단바·내용이 어긋나 보였다.
+ */
+function ScrollReset() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
 
 export function App() {
   const { data: meta, error } = useAsync(api.meta);
   return (
     <MetaContext.Provider value={meta}>
       <HashRouter>
+        <ScrollReset />
         <div className="shell">
           <nav className="nav">
             <div className="brand">
@@ -28,7 +43,9 @@ export function App() {
             </div>
             {NAV.map(([to, label, icon]) => (
               <NavLink key={to} to={to} className="nav-item">
-                <span className="nav-icon">{icon}</span>
+                <span className="nav-icon">
+                  <NavIcon name={icon} />
+                </span>
                 <span>{label}</span>
               </NavLink>
             ))}
