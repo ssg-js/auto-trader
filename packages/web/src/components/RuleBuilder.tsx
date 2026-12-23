@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   basePattern,
   isCountPattern,
@@ -117,6 +118,7 @@ function GroupBlock({
   return (
     <div className={`blk group depth-${depth % 3} ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
       <div className="blk-head">
+        {!ro && onRemove && <Grip id={node.id} label={dragLabel(node)} />}
         <div className="seg">
           {(['AND', 'OR'] as const).map((op) => (
             <button key={op} className={node.op === op ? 'on' : ''} disabled={ro} onClick={() => set({ op })}>
@@ -134,7 +136,12 @@ function GroupBlock({
         <span className="spacer" />
         {t && <span className={`badge ${t.result ? 'ok' : 'no'}`}>{t.result ? 'TRUE' : 'FALSE'}</span>}
         {!ro && onRemove && (
-          <BlockMenu disabled={node.disabled} onToggle={() => set({ disabled: !node.disabled })} onRemove={onRemove} drag={{ id: node.id, label: dragLabel(node) }} />
+          <BlockMenu
+            disabled={node.disabled}
+            onToggle={() => set({ disabled: !node.disabled })}
+            onRemove={onRemove}
+            removeNote={node.children.length ? `안의 블록 ${node.children.length}개도 함께 지워집니다` : undefined}
+          />
         )}
       </div>
 
@@ -241,6 +248,7 @@ function PatternBlock({
   return (
     <div className={`blk cond pattern ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
       <div className="cond-row">
+        {!ro && <Grip id={node.id} label={dragLabel(node)} />}
         <span className="blk-tag">캔들</span>
         <Help topic="patternBlock" />
         <select value={base} disabled={ro} onChange={(e) => pickPattern(e.target.value as CandlePattern)}>
@@ -266,7 +274,6 @@ function PatternBlock({
             onToggle={() => set({ disabled: !node.disabled })}
             onRemove={onRemove}
             onDuplicate={onDuplicate}
-            drag={{ id: node.id, label: dragLabel(node) }}
           />
         )}
       </div>
@@ -302,6 +309,7 @@ function SequenceBlock({
   return (
     <div className={`blk sequence ${node.disabled ? 'off' : ''} ${traceClass(t)}`}>
       <div className="blk-head">
+        {!ro && <Grip id={node.id} label={dragLabel(node)} />}
         <span className="blk-tag seq">단계</span>
         <Help topic="sequenceBlock" />
         <span className="small">위에서부터 순서대로 — 각 단계는 이전 단계가 나온 <b>다음 캔들부터</b> 확인</span>
@@ -317,7 +325,7 @@ function SequenceBlock({
             onToggle={() => set({ disabled: !node.disabled })}
             onRemove={onRemove}
             onDuplicate={onDuplicate}
-            drag={{ id: node.id, label: dragLabel(node) }}
+            removeNote={`단계 ${node.steps.length}개도 함께 지워집니다`}
           />
         )}
       </div>
@@ -338,6 +346,7 @@ function SequenceBlock({
               data-dnd-kind="step"
             >
               <div className="step-bar">
+                {!ro && node.steps.length > 1 && <Grip id={st.id} kind="step" label={`${i + 1}단계${st.label ? ` · ${st.label}` : ''}`} />}
                 <span className="step-no">{i + 1}</span>
                 <input
                   className="step-label"
@@ -366,10 +375,11 @@ function SequenceBlock({
                 <span className="spacer" />
                 {!ro && node.steps.length > 1 && (
                   <span className="blk-menu">
-                    <button className="icon danger" title="단계 삭제" onClick={() => set({ steps: node.steps.filter((_, j) => j !== i) })}>
-                      ✕
-                    </button>
-                    <DragHandle id={st.id} kind="step" label={`${i + 1}단계${st.label ? ` · ${st.label}` : ''}`} />
+                    <RemoveButton
+                      title="단계 삭제"
+                      note="이 단계의 조건도 함께 지워집니다"
+                      onRemove={() => set({ steps: node.steps.filter((_, j) => j !== i) })}
+                    />
                   </span>
                 )}
               </div>
@@ -397,18 +407,23 @@ function SequenceBlock({
   );
 }
 
+/**
+ * 블록 메뉴 (우측 상단): 복제 · 켜기/끄기 · 삭제(맨 오른쪽).
+ * 삭제는 바로 지우지 않고 한 번 더 묻는다. 이동 핸들은 블록 왼쪽 위 <Grip /> 로 따로 둔다.
+ */
 function BlockMenu({
   disabled,
   onToggle,
   onRemove,
   onDuplicate,
-  drag,
+  removeNote,
 }: {
   disabled?: boolean;
-  onToggle: () => void;
+  onToggle?: () => void;
   onRemove: () => void;
   onDuplicate?: () => void;
-  drag?: { id: string; label: string };
+  /** 삭제 확인에 덧붙일 말 (예: 안의 블록도 함께 지워짐) */
+  removeNote?: string;
 }) {
   return (
     <span className="blk-menu">
@@ -417,13 +432,55 @@ function BlockMenu({
           ⧉
         </button>
       )}
-      <button className="icon" title={disabled ? '켜기' : '끄기'} onClick={onToggle}>
-        {disabled ? '○' : '●'}
-      </button>
-      <button className="icon danger" title="삭제" onClick={onRemove}>
+      {onToggle && (
+        <button className="icon" title={disabled ? '켜기' : '끄기'} onClick={onToggle}>
+          {disabled ? '○' : '●'}
+        </button>
+      )}
+      <RemoveButton onRemove={onRemove} note={removeNote} />
+    </span>
+  );
+}
+
+/** ✕ → "삭제할까요? [삭제] [취소]" 로 한 번 더 확인. Esc·취소·4초 지나면 원래대로 */
+function RemoveButton({ onRemove, note, title = '삭제' }: { onRemove: () => void; note?: string; title?: string }) {
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const timer = setTimeout(() => setAsking(false), 4000);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setAsking(false);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [asking]);
+  if (!asking)
+    return (
+      <button className="icon danger" title={title} aria-label={title} onClick={() => setAsking(true)}>
         ✕
       </button>
-      {drag && <DragHandle id={drag.id} kind="node" label={drag.label} />}
+    );
+  return (
+    <span className="del-confirm" role="alertdialog" aria-label="삭제 확인">
+      <span className="del-q" title={note}>
+        삭제할까요?{note && <span className="del-note"> {note}</span>}
+      </span>
+      <button className="btn sm danger" autoFocus onClick={onRemove}>
+        삭제
+      </button>
+      <button className="btn sm ghost" onClick={() => setAsking(false)}>
+        취소
+      </button>
+    </span>
+  );
+}
+
+/** 이동 핸들 (블록 왼쪽 위) */
+function Grip({ id, label, kind = 'node' }: { id: string; label: string; kind?: 'node' | 'step' }) {
+  return (
+    <span className="grip">
+      <DragHandle id={id} kind={kind} label={label} />
     </span>
   );
 }
@@ -449,6 +506,7 @@ function ConditionBlock({
   return (
     <div className={`blk cond ${node.disabled ? 'off' : ''} ${t ? (t.result ? 'pass' : 'fail') : ''}`}>
       <div className="cond-row">
+        {!ro && <Grip id={node.id} label={dragLabel(node)} />}
         <OperandEditor value={node.left} onChange={ro ? undefined : (left) => set({ left })} allowPosition={allowPosition} />
         <select className="cmp" value={node.comparator} disabled={ro} onChange={(e) => set({ comparator: e.target.value as ConditionNode['comparator'] })}>
           {COMPARATORS.map((c) => (
@@ -470,7 +528,6 @@ function ConditionBlock({
             onToggle={() => set({ disabled: !node.disabled })}
             onRemove={onRemove}
             onDuplicate={onDuplicate}
-            drag={{ id: node.id, label: dragLabel(node) }}
           />
         )}
       </div>

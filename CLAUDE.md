@@ -41,8 +41,8 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
 ## 화면 규칙
 
 - 기능마다 `?` 도움말: 기능 설명은 `web/src/help.ts` 에 추가하고 `<Help topic="..." />` 로 붙인다. 전략 설명은 `core/src/explain.ts` 가 블록에서 자동 생성 (`<StrategyHelp />`).
-- 블록 이동: 블록 우측 상단 ⠿ 핸들을 눌러 드래그 → 미리보기(다른 블록이 밀림) → 놓으면 확정, Esc 취소. 트리 이동 로직은 `core/src/tree.ts`, 화면은 `web/src/components/dnd.tsx`. 마우스·터치 모두 Pointer Events.
-- 모바일(폭 760px 이하)에서도 쓸 수 있어야 한다: 하단 탭, 도움말 창은 아래에서 올라옴, 블록 메뉴는 우측 상단 고정.
+- 블록 이동: 블록 왼쪽 위 ⠿ 핸들을 눌러 드래그 → 미리보기(다른 블록이 밀림) → 놓으면 확정, Esc 취소. 트리 이동 로직은 `core/src/tree.ts`, 화면은 `web/src/components/dnd.tsx`. 마우스·터치 모두 Pointer Events.
+- 모바일(폭 760px 이하)에서도 쓸 수 있어야 한다: 하단 탭, 도움말 창은 아래에서 올라옴, 블록 메뉴(복제·끄기·삭제)는 우측 상단 고정, 삭제는 맨 오른쪽 + 한 번 더 확인.
 - 실전(LIVE) 관련 화면은 빨간색으로 구분하고, 실제 돈이 나가는 동작에는 확인 단계를 둔다.
 
 ## 실전 매매 안전장치 (약화 금지)
