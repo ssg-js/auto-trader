@@ -602,6 +602,24 @@ textarea.json {
 }
 .blk.cond {
   padding: 8px 10px;
+  position: relative;
+}
+/* 조건·패턴 블록: 줄이 접혀도 이동 핸들은 왼쪽 위, 메뉴(삭제 맨 오른쪽)는 오른쪽 위에 고정 */
+.blk.cond:has(> .cond-row > .grip) {
+  padding-left: 30px;
+  padding-right: 92px;
+}
+.blk.cond > .cond-row > .grip {
+  position: absolute;
+  top: 9px;
+  left: 6px;
+  margin: 0;
+}
+.blk.cond > .cond-row > .blk-menu {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  z-index: 2;
 }
 .cond-row {
   display: flex;
@@ -1492,19 +1510,88 @@ body.dnd-active * {
 }
 /* 좁은 화면에서는 조건·패턴 블록이 여러 줄로 접히므로 메뉴(이동 핸들 포함)를 우측 상단에 고정 */
 @media (max-width: 760px) {
-  .blk.cond {
-    position: relative;
-    padding-top: 34px;
+  .blk.cond:has(> .cond-row > .grip) {
+    padding: 34px 10px 8px;
   }
   .blk.cond > .cond-row > .blk-menu {
-    position: absolute;
     top: 5px;
-    right: 6px;
+  }
+  .blk.cond > .cond-row > .grip {
+    top: 7px;
+  }
+  .blk.cond:has(> .cond-row > .badge) {
+    padding-top: 34px;
   }
   .blk.cond > .cond-row > .badge {
     position: absolute;
     top: 8px;
     left: 10px;
+  }
+  .blk.cond > .cond-row > .grip ~ .badge {
+    left: 36px;
+  }
+}
+
+/* 이동 핸들: 블록 왼쪽 위 */
+.grip {
+  display: inline-flex;
+  margin-left: -4px;
+}
+/* 묶음·단계 블록도 메뉴를 오른쪽 위에 고정 (머리줄이 접혀도) */
+.blk.group:has(> .blk-head > .blk-menu),
+.blk.sequence:has(> .blk-head > .blk-menu) {
+  position: relative;
+}
+.blk.group > .blk-head:has(> .blk-menu),
+.blk.sequence > .blk-head:has(> .blk-menu) {
+  padding-right: 64px;
+}
+.blk.group > .blk-head > .blk-menu,
+.blk.sequence > .blk-head > .blk-menu {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+}
+.blk.sequence > .blk-head:has(> .blk-menu) {
+  padding-right: 88px;
+}
+/* 삭제 확인: 메뉴 자리(우측 상단)에서 바로 묻는다 */
+.del-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid rgba(240, 80, 110, 0.5);
+  border-radius: 8px;
+  background: var(--panel);
+  white-space: nowrap;
+}
+.del-q {
+  font-size: 12px;
+  color: var(--down);
+  font-weight: 700;
+}
+.del-note {
+  font-weight: 400;
+  color: var(--muted);
+}
+.del-confirm .btn.sm {
+  padding: 3px 10px;
+}
+@media (max-width: 760px) {
+  .del-note {
+    display: none;
+  }
+  /* 좁은 블록에서는 확인 상자가 다른 메뉴를 덮고 오른쪽에 붙는다 */
+  .blk-menu:has(.del-confirm) > .icon {
+    display: none;
+  }
+  .del-confirm .del-q {
+    font-size: 11px;
+  }
+  .del-confirm .btn.sm {
+    padding: 3px 8px;
   }
 }
 

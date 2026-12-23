@@ -5,7 +5,7 @@ import { isSameLocation, moveItem, type GroupNode, type ListKey } from '@auto-tr
 /**
  * 규칙 블록 드래그 앤 드롭.
  *
- *  1) 블록 우측 상단 ⠿ 핸들을 누르면 그 블록을 집는다 (마우스·터치 모두 — Pointer Events)
+ *  1) 블록 왼쪽 위 ⠿ 핸들을 누르면 그 블록을 집는다 (마우스·터치 모두 — Pointer Events)
  *  2) 움직이는 동안 포인터 위치에 맞춰 "미리보기 트리"를 계속 다시 만든다:
  *     집은 블록이 그 자리에 들어가고, 원래 있던 블록들은 아래로 밀려난다 (부드럽게 이동하는 애니메이션)
  *  3) 손을 떼면 미리보기 그대로 확정. Esc 또는 터치 취소면 원래대로.
@@ -57,7 +57,7 @@ export function useRuleDnd(node: GroupNode, onChange?: (n: GroupNode) => void) {
     const d = dragRef.current;
     const g = ghostRef.current;
     if (!d || !g) return;
-    // 핸들이 오른쪽 끝에 있으므로 이름표가 화면 밖으로 나가지 않게 가둔다
+    // 이름표가 화면 밖으로 나가지 않게 가둔다
     const x = Math.max(8, Math.min(pointer.current.x - d.offX, window.innerWidth - d.width - 8));
     g.style.transform = `translate(${x}px, ${pointer.current.y - d.offY}px)`;
   };
@@ -221,7 +221,7 @@ export function DndProvider({ value, children }: { value: Ctx | null; children: 
 
 export const useDnd = () => useContext(DndCtx);
 
-/** 블록 우측 상단의 이동 핸들. 누른 채로 끌어서 원하는 자리에 놓는다 */
+/** 블록 왼쪽 위의 이동 핸들. 누른 채로 끌어서 원하는 자리에 놓는다 */
 export function DragHandle({ id, kind, label }: { id: string; kind: DragKind; label: string }) {
   const ctx = useDnd();
   if (!ctx) return null;
