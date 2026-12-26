@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -9,6 +10,7 @@ import {
   prepareStrategySave,
   validateStrategy,
   runBacktestJob,
+  type BacktestProgress,
   type BacktestRequest,
   type Candle,
   type Strategy,
@@ -45,7 +47,8 @@ const app = Fastify({
   },
 });
 
-await app.register(cors, { origin: config.allowedOrigins ?? true });
+// 기본값은 GET·HEAD·POST 만 허용 → 웹(Vercel)에서 전략 수정·봇 삭제가 막히므로 직접 적음
+await app.register(cors, { origin: config.allowedOrigins ?? true, methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE'] });
 await app.register(websocket);
 
 // ───────── 인증 (APP_TOKEN 설정 시) ─────────
@@ -88,11 +91,15 @@ app.get('/api/meta', async () => ({
 // ───────── 시세 ─────────
 const candleCache = new Map<string, { at: number; data: Candle[] }>();
 
-async function loadCandles(q: { symbol: string; timeframe: Timeframe; from: number; to: number }, signal?: AbortSignal): Promise<Candle[]> {
+async function loadCandles(
+  q: { symbol: string; timeframe: Timeframe; from: number; to: number },
+  signal?: AbortSignal,
+  onPart?: (ratio: number) => void,
+): Promise<Candle[]> {
   const key = `${q.symbol}:${q.timeframe}:${q.from}:${q.to}`;
   const hit = candleCache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.data;
-  const data = await fetchKlineRange(q.symbol, q.timeframe, q.from, q.to, 'mainnet', undefined, signal);
+  const data = await fetchKlineRange(q.symbol, q.timeframe, q.from, q.to, 'mainnet', undefined, signal, onPart);
   candleCache.set(key, { at: Date.now(), data });
   while (candleCache.size > 400) candleCache.delete(candleCache.keys().next().value!);
   return data;
@@ -131,6 +138,7 @@ app.post('/api/universe', async (req) => {
 });
 
 // ───────── 백테스트 ─────────
+const NDJSON = 'application/x-ndjson';
 /** 최근 백테스트의 캔들 (종목별 차트를 나중에 불러오기 위해) */
 const runs = new Map<string, Record<string, Candle[]>>();
 
@@ -143,14 +151,27 @@ app.post('/api/backtest', async (req, reply) => {
   reply.raw.on('close', () => {
     if (!reply.raw.writableFinished) ac.abort();
   });
-  const { data, ...res } = await runBacktestJob(strategy, body, {
-    market: marketData('mainnet'),
-    loadCandles: (symbol, from, to, signal) => loadCandles({ symbol, timeframe: strategy.timeframe, from, to }, signal),
-    signal: ac.signal,
-  });
-  runs.set(res.runId, data);
-  while (runs.size > 5) runs.delete(runs.keys().next().value!);
-  return res;
+  const run = async (onProgress?: (p: BacktestProgress) => void) => {
+    const { data, ...res } = await runBacktestJob(strategy, body, {
+      market: marketData('mainnet'),
+      loadCandles: (symbol, from, to, signal, onPart) => loadCandles({ symbol, timeframe: strategy.timeframe, from, to }, signal, onPart),
+      signal: ac.signal,
+      onProgress,
+    });
+    runs.set(res.runId, data);
+    while (runs.size > 5) runs.delete(runs.keys().next().value!);
+    return res;
+  };
+  if (!req.headers.accept?.includes(NDJSON)) return run();
+
+  // 진행률을 보여주는 화면: 한 줄에 JSON 하나씩 { progress } … 마지막에 { result } 또는 { error }
+  const out = new PassThrough();
+  const line = (v: unknown) => !ac.signal.aborted && out.write(JSON.stringify(v) + '\n');
+  run((progress) => line({ progress }))
+    .then((result) => line({ result }))
+    .catch((e: Error) => line({ error: e.message }))
+    .finally(() => out.end());
+  return reply.type(NDJSON).header('cache-control', 'no-store').send(out);
 });
 
 app.get('/api/backtest/:runId/candles', async (req, reply) => {

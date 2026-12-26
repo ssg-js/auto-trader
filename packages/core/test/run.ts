@@ -19,6 +19,7 @@ import {
   matchPattern,
   rossCameronRsiTemplates,
   runPortfolioBacktest,
+  runPortfolioBacktestSliced,
   runBacktestJob,
   createMarketData,
   type BacktestProgress,
@@ -640,6 +641,38 @@ test('백테스트 실행: 진행률 알림, 취소하면 남은 시세 요청�
     (e: Error) => e.name === 'AbortError',
   );
   assert.deepEqual(asked, ['AAAUSDT', 'BBBUSDT']);
+});
+
+test('백테스트 나눠 계산: 결과가 같고, 계산 중 진행률·다른 작업·취소가 됨', async () => {
+  const s = newStrategy({
+    universe: { mode: 'list', symbols: ['AAAUSDT', 'BBBUSDT', 'CCCUSDT'] },
+    entry: { rule: newGroup('AND', [newCondition(ind('RSI', { period: 14 }), 'crossesAbove', val(30))]), sizing: { type: 'percentOfEquity', value: 10 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 3, takeProfitPct: 3 },
+  });
+  const data = Object.fromEntries(['AAAUSDT', 'BBBUSDT', 'CCCUSDT'].map((k, i) => [k, syntheticCandles(15_000, '1h', i + 1)]));
+  const cfg = { tradeFrom: data.AAAUSDT[100].openTime };
+  const whole = runPortfolioBacktest(s, data, cfg);
+  assert.ok(whole.trades.length > 0);
+
+  const ratios: number[] = [];
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 5);
+  const sliced = await runPortfolioBacktestSliced(s, data, cfg, { onProgress: (r) => ratios.push(r) });
+  clearInterval(timer);
+  assert.deepEqual(sliced, whole);
+  assert.ok(ticks > 0, '계산 중에도 다른 타이머가 돌아야 함');
+  assert.ok(ratios.every((r, i) => r > 0 && r <= 1 && (i === 0 || r >= ratios[i - 1])));
+
+  let slices = 0;
+  await assert.rejects(
+    runPortfolioBacktestSliced(s, data, cfg, {
+      onSlice: () => {
+        if (++slices === 2) throw new Error('멈춤');
+      },
+    }),
+    /멈춤/,
+  );
+  assert.equal(slices, 2);
 });
 
 for (const [name, fn] of tests) {

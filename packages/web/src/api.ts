@@ -69,6 +69,45 @@ async function req<T>(method: string, path: string, body?: unknown, signal?: Abo
   return data as T;
 }
 
+type BacktestRun = { runId: string; result: BacktestResult; chartSymbol: string; candles: Candle[]; failed: string[] };
+
+/** 서버 백테스트: 진행률을 한 줄씩 받다가 마지막에 결과를 받음 (진행률을 모르는 예전 서버는 결과만 한 번에 옴) */
+async function serverBacktest(body: unknown, opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void }): Promise<BacktestRun> {
+  const res = await fetch(`${connection.serverUrl}/api/backtest`, {
+    method: 'POST',
+    signal: opts.signal,
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/x-ndjson, application/json',
+      ...(connection.token ? { authorization: `Bearer ${connection.token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body || !res.headers.get('content-type')?.includes('ndjson')) {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    return data as BacktestRun;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let rest: string[] = []; // 아직 줄바꿈이 안 온 조각들 (결과 줄은 수 MB 라 이어 붙이기를 마지막에 한 번만)
+  for (;;) {
+    const { done, value } = await reader.read();
+    const lines = (done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })).split('\n');
+    for (let i = 0; i < lines.length - 1; i++) {
+      const text = rest.join('') + lines[i];
+      rest = [];
+      if (!text) continue;
+      const msg = JSON.parse(text) as { progress?: BacktestProgress; result?: BacktestRun; error?: string };
+      if (msg.error) throw new Error(msg.error);
+      if (msg.result) return msg.result;
+      if (msg.progress) opts.onProgress?.(msg.progress);
+    }
+    rest.push(lines[lines.length - 1]);
+    if (done) throw new Error('서버 연결이 끊겨 백테스트 결과를 받지 못했습니다. 다시 실행해 주세요');
+  }
+}
+
 export type BotMode = 'paper' | 'live';
 export interface Bot {
   id: string;
@@ -132,8 +171,7 @@ export const api = {
   }, opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void } = {}) =>
     B()
       ? local.backtest(body, opts)
-      : // 서버 모드는 진행률을 받지 않음 (화면은 '진행 중' 막대만)
-        req<{ runId: string; result: BacktestResult; chartSymbol: string; candles: Candle[]; failed: string[] }>('POST', '/backtest', body, opts.signal),
+      : serverBacktest(body, opts),
   backtestCandles: (runId: string, symbol: string) =>
     B() ? local.backtestCandles(runId, symbol) : req<Candle[]>('GET', `/backtest/${runId}/candles?symbol=${symbol}`),
   universe: (s: Pick<Strategy, 'universe' | 'symbol'>) =>

@@ -1901,7 +1901,7 @@ label.inline input {
   background: linear-gradient(90deg, var(--accent), var(--paper));
   transition: width 300ms ease-out;
 }
-/* 진행률을 모를 때 (서버 모드): 막대가 왔다 갔다 */
+/* 진행률을 모를 때 (첫 응답 전, 예전 서버): 막대가 왔다 갔다 */
 .progress.indeterminate .progress-fill {
   position: absolute;
   width: 35%;
