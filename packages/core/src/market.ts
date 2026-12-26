@@ -192,7 +192,7 @@ export function syntheticRange(symbol: string, timeframe: Timeframe, from: numbe
 }
 
 /**
- * 백테스트 한 번 실행. 서버의 /api/backtest 와 브라우저 모드가 같이 쓴다.
+ * 백테스트 한 번 실행. 화면(브라우저)에서 실행된다 — 매매 서버는 백테스트를 하지 않음.
  * 반환값의 data 는 종목별 캔들 (나중에 다른 종목 차트를 보여주기 위해 보관용).
  */
 export async function runBacktestJob(
@@ -276,7 +276,7 @@ export async function runBacktestJob(
     throw new Error(first?.reason?.message ?? '해당 기간의 캔들 데이터가 없습니다');
   }
 
-  // 계산은 조금씩 나눠 돌림 → 그동안에도 경과 시간·막대가 움직이고 취소가 바로 됨 (서버에서는 봇이 멈추지 않음)
+  // 계산은 조금씩 나눠 돌림 → 그동안에도 경과 시간·막대가 움직이고 취소가 바로 됨
   const reportCompute = (ratio: number) => onProgress?.({ phase: 'compute', done: 0, total: 0, ratio });
   reportCompute(0);
   const result = await runPortfolioBacktestSliced(

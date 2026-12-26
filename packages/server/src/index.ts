@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { PassThrough } from 'node:stream';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -9,14 +8,10 @@ import {
   TIMEFRAMES,
   prepareStrategySave,
   validateStrategy,
-  runBacktestJob,
-  type BacktestProgress,
-  type BacktestRequest,
-  type Candle,
   type Strategy,
   type Timeframe,
 } from '@auto-trader/core';
-import { fetchKlineRange, fetchKlines, marketData } from './binance/rest';
+import { fetchKlines } from './binance/rest';
 import { resolveUniverse } from './binance/universe';
 import { BotManager, LIVE_CONFIRM_PHRASE, type CreateBotInput } from './bots/manager';
 import { config } from './config';
@@ -89,22 +84,6 @@ app.get('/api/meta', async () => ({
 }));
 
 // ───────── 시세 ─────────
-const candleCache = new Map<string, { at: number; data: Candle[] }>();
-
-async function loadCandles(
-  q: { symbol: string; timeframe: Timeframe; from: number; to: number },
-  signal?: AbortSignal,
-  onPart?: (ratio: number) => void,
-): Promise<Candle[]> {
-  const key = `${q.symbol}:${q.timeframe}:${q.from}:${q.to}`;
-  const hit = candleCache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.data;
-  const data = await fetchKlineRange(q.symbol, q.timeframe, q.from, q.to, 'mainnet', undefined, signal, onPart);
-  candleCache.set(key, { at: Date.now(), data });
-  while (candleCache.size > 400) candleCache.delete(candleCache.keys().next().value!);
-  return data;
-}
-
 app.get('/api/candles', async (req) => {
   const q = req.query as { symbol: string; timeframe: Timeframe; limit?: string };
   return fetchKlines(q.symbol, q.timeframe, { limit: Number(q.limit ?? 500) });
@@ -137,49 +116,7 @@ app.post('/api/universe', async (req) => {
   return { count: list.length, symbols: list.slice(0, 1000) };
 });
 
-// ───────── 백테스트 ─────────
-const NDJSON = 'application/x-ndjson';
-/** 최근 백테스트의 캔들 (종목별 차트를 나중에 불러오기 위해) */
-const runs = new Map<string, Record<string, Candle[]>>();
-
-app.post('/api/backtest', async (req, reply) => {
-  const body = req.body as BacktestRequest & { strategy?: Strategy; strategyId?: string };
-  const strategy = body.strategy ?? (body.strategyId ? store.getStrategy(body.strategyId) : undefined);
-  if (!strategy) throw new Error('전략이 필요합니다');
-  // 화면에서 취소하면(연결 끊김) 남은 시세 요청을 멈춤
-  const ac = new AbortController();
-  reply.raw.on('close', () => {
-    if (!reply.raw.writableFinished) ac.abort();
-  });
-  const run = async (onProgress?: (p: BacktestProgress) => void) => {
-    const { data, ...res } = await runBacktestJob(strategy, body, {
-      market: marketData('mainnet'),
-      loadCandles: (symbol, from, to, signal, onPart) => loadCandles({ symbol, timeframe: strategy.timeframe, from, to }, signal, onPart),
-      signal: ac.signal,
-      onProgress,
-    });
-    runs.set(res.runId, data);
-    while (runs.size > 5) runs.delete(runs.keys().next().value!);
-    return res;
-  };
-  if (!req.headers.accept?.includes(NDJSON)) return run();
-
-  // 진행률을 보여주는 화면: 한 줄에 JSON 하나씩 { progress } … 마지막에 { result } 또는 { error }
-  const out = new PassThrough();
-  const line = (v: unknown) => !ac.signal.aborted && out.write(JSON.stringify(v) + '\n');
-  run((progress) => line({ progress }))
-    .then((result) => line({ result }))
-    .catch((e: Error) => line({ error: e.message }))
-    .finally(() => out.end());
-  return reply.type(NDJSON).header('cache-control', 'no-store').send(out);
-});
-
-app.get('/api/backtest/:runId/candles', async (req, reply) => {
-  const data = runs.get((req.params as { runId: string }).runId);
-  const symbol = (req.query as { symbol: string }).symbol;
-  if (!data?.[symbol]) return reply.code(404).send({ error: '백테스트 결과가 만료됐습니다. 다시 실행하세요' });
-  return data[symbol];
-});
+// 백테스트는 서버에서 하지 않음 — 항상 화면(브라우저)에서 계산 (web/src/local/backend.ts). 서버는 봇에만 자원을 씀
 
 // ───────── 봇 (모의투자 / 실전) ─────────
 const botView = (id: string) => {

@@ -58,9 +58,8 @@ export function fetchKlineRange(
   net: Net = 'mainnet',
   maxCandles = 50_000,
   signal?: AbortSignal,
-  onPart?: (ratio: number) => void,
 ) {
-  return markets[net].fetchKlineRange(symbol, interval, from, to, maxCandles, signal, onPart);
+  return markets[net].fetchKlineRange(symbol, interval, from, to, maxCandles, signal);
 }
 
 // ───────────────────────── 거래소 정보 (수량 단위 등) ─────────────────────────

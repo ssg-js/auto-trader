@@ -160,7 +160,7 @@ export async function runPortfolioBacktestSliced(
   strategy: Strategy,
   data: Record<string, Candle[]>,
   cfg: Partial<BacktestConfig> = {},
-  opts: { onSlice?: () => void; onProgress?: (ratio: number) => void } = {},
+  opts: { onSlice?: () => void; onProgress?: (ratio: number) => void; sliceMs?: number } = {},
 ): Promise<BacktestResult> {
   const steps = portfolioSteps(strategy, data, cfg);
   let sliceStart = Date.now();
@@ -169,7 +169,7 @@ export async function runPortfolioBacktestSliced(
     const r = steps.next();
     if (r.done) return r.value;
     const now = Date.now();
-    if (now - sliceStart < SLICE_MS) continue;
+    if (now - sliceStart < (opts.sliceMs ?? SLICE_MS)) continue;
     if (now - reported >= PROGRESS_EVERY_MS) {
       reported = now;
       opts.onProgress?.(r.value);

@@ -660,7 +660,7 @@ test('백테스트 나눠 계산: 결과가 같고, 계산 중 진행률·다른
   const ratios: number[] = [];
   let ticks = 0;
   const timer = setInterval(() => ticks++, 5);
-  const sliced = await runPortfolioBacktestSliced(s, data, cfg, { onProgress: (r) => ratios.push(r) });
+  const sliced = await runPortfolioBacktestSliced(s, data, cfg, { sliceMs: 0, onProgress: (r) => ratios.push(r) }); // 0 = 매번 쉼 (컴퓨터 속도와 무관하게 확인)
   clearInterval(timer);
   assert.deepEqual(sliced, whole);
   assert.ok(ticks > 0, '계산 중에도 다른 타이머가 돌아야 함');
@@ -669,6 +669,7 @@ test('백테스트 나눠 계산: 결과가 같고, 계산 중 진행률·다른
   let slices = 0;
   await assert.rejects(
     runPortfolioBacktestSliced(s, data, cfg, {
+      sliceMs: 0,
       onSlice: () => {
         if (++slices === 2) throw new Error('멈춤');
       },
