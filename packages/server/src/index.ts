@@ -35,7 +35,15 @@ if ((config.production || config.live.enabled) && config.appToken.length < MIN_T
 
 const store = new Store();
 const bots = new BotManager(store);
-const app = Fastify({ logger: { level: 'info' } });
+const app = Fastify({
+  logger: {
+    level: 'info',
+    // 실시간 연결은 주소에 ?token= 이 붙으므로, 비밀번호가 로그에 남지 않게 가림
+    serializers: {
+      req: (req) => ({ method: req.method, url: req.url?.replace(/([?&]token=)[^&]*/g, '$1***'), remoteAddress: req.ip }),
+    },
+  },
+});
 
 await app.register(cors, { origin: config.allowedOrigins ?? true });
 await app.register(websocket);

@@ -1,0 +1,40 @@
+# 매매 서버 + https (Caddy 가 인증서를 자동으로 받고 갱신)
+# 값은 같은 폴더의 .env (setup.sh 가 만듦, 커밋 안 됨)
+name: auto-trader
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  server:
+    build: ..
+    image: auto-trader-server
+    env_file: .env
+    environment:
+      PORT: "8787"
+      DATA_DIR: /data
+    volumes: ["trader-data:/data"]
+    # 포트를 밖으로 열지 않음 — caddy(https) 를 거쳐서만 접속
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    command: caddy reverse-proxy --from ${SERVER_DOMAIN:?deploy/.env 에 SERVER_DOMAIN 이 필요합니다} --to server:8787
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy-data:/data", "caddy-config:/config"]
+    depends_on: [server]
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  trader-data:
+  caddy-data:
+  caddy-config:

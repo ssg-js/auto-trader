@@ -91,6 +91,20 @@ https://auto-trader-rust.vercel.app — `master` 에 push 하면 자동으로 �
 - 재시작·재배포하면 실행 중이던 봇은 자동으로 다시 시작됨 (과거 봉으로 상태를 다시 맞춘 뒤 이어서 감시)
 - 연결: 웹 설정 → 서버 연결에 주소(https://…)와 APP_TOKEN → "이 기기의 전략을 서버로"로 브라우저에 있던 전략 복사
 
+#### AWS Lightsail 서울에 띄우기
+
+1. Lightsail 콘솔에서 인스턴스 생성: 서울(ap-northeast-2), Linux, **OS Only → Ubuntu 24.04**, 메모리 1GB 권장
+2. 네트워킹: **고정 IP** 를 만들어 붙이고, 방화벽에 **HTTPS(443)** 추가 (HTTP 80 은 그대로 둠, 8787 은 열지 않음)
+3. 서버에서 설치 (업데이트도 같은 명령 — 비밀번호·데이터는 유지):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ssg-js/auto-trader/master/deploy/setup.sh | sudo bash
+```
+
+- 설정·비밀번호는 서버의 `/opt/auto-trader/deploy/.env` 에만 있음. 모의투자·테스트넷이 기본
+- 주소는 도메인 없이 `https://<IP의 점을 -로>.sslip.io`, 인증서는 Caddy 가 자동 발급. 내 도메인을 쓰려면 `.env` 의 `SERVER_DOMAIN` 을 바꾸고 다시 실행
+- `master` 에 병합해도 매매 서버는 자동으로 바뀌지 않음 (봇이 갑자기 재시작되지 않게) → 위 명령을 다시 실행
+
 ### 모바일 앱 (iOS / Android)
 
 같은 React 코드를 [Capacitor](https://capacitorjs.com) 로 감쌉니다.

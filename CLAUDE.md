@@ -55,6 +55,7 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
   - 주소: https://auto-trader-rust.vercel.app (프로젝트 park-jinseongs-projects/auto-trader). 배포: `npx vercel@latest deploy --prod` (전역 CLI 43 은 너무 오래돼 거부됨). 업로드 제외 목록은 `.vercelignore`.
 - 모바일: 같은 주소를 휴대폰 브라우저로 열고 "홈 화면에 추가" 하면 앱처럼 실행 (PWA, `web/public/manifest.webmanifest` + 아이콘). 네이티브 앱은 Capacitor.
 - 매매 서버(봇)는 상시 실행이 필요해 Vercel(서버리스)에 올리지 않는다. 저장소 루트 `Dockerfile` 로 별도 호스팅(아시아 지역 — 미국은 Binance 차단) + `/data` 볼륨, 웹 설정 화면에서 주소·APP_TOKEN 연결.
+  - 호스팅: AWS Lightsail 서울 (고정 IP — 실전 API 키 IP 제한용). `deploy/setup.sh` 로 설치·업데이트, `deploy/docker-compose.yml` = 서버 + Caddy(https). 병합해도 자동 배포 안 됨, 서버에서 스크립트 재실행.
   - 운영 모드(`NODE_ENV=production`)·실전 켜짐이면 APP_TOKEN 16자 이상 없이는 시작 거부, CORS 는 `ALLOWED_ORIGINS`(기본: Vercel 웹 + 앱). 이 둘도 약화 금지.
 
 ## 명령어
