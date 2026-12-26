@@ -210,6 +210,9 @@ export async function runBacktestJob(
 ): Promise<BacktestResponse & { data: Record<string, Candle[]> }> {
   const errors = blockingIssues(validateStrategy(strategy));
   if (errors.length) throw new Error(errors.map((e) => e.message).join(', '));
+  // 자본이 0이면 수익률을 계산할 수 없음 (0으로 나누기 → 화면에 '—')
+  const capital = req.config?.initialCapital;
+  if (capital !== undefined && !(capital > 0)) throw new Error('초기 자본을 0보다 크게 입력하세요 (예: 10000)');
   const { signal, onProgress } = deps;
   onProgress?.({ phase: 'symbols', done: 0, total: 0 });
 
