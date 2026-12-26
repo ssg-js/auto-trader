@@ -1,10 +1,10 @@
-import type { BacktestProgress, BacktestResult, Candle, EquityPoint, EvalTrace, IndicatorDef, IndicatorType, Position, Strategy, Trade, ValidationIssue } from '@auto-trader/core';
+import type { BacktestProgress, BacktestRequest, Candle, EquityPoint, EvalTrace, IndicatorDef, IndicatorType, Position, Strategy, Trade, ValidationIssue } from '@auto-trader/core';
 
 import { BROWSER_MODE_BOTS_MSG, local } from './local/backend';
 
 /**
  * 연결 방식
- *  - 서버 모드: 우리 매매 서버(/api)를 부름. 웹(개발)은 vite 프록시로 같은 origin, 모바일 앱은 설정에서 입력한 주소.
+ *  - 서버 모드: 우리 매매 서버(/api)를 부름 (백테스트만은 항상 브라우저에서). 웹(개발)은 vite 프록시로 같은 origin, 모바일 앱은 설정에서 입력한 주소.
  *  - 브라우저 모드: 서버 없이 이 브라우저 안에서 전략 저장·백테스트 (Vercel 같은 정적 배포용).
  *    VITE_STANDALONE=1 로 빌드했고 설정에서 서버 주소를 넣지 않았을 때. 봇(모의/실전)은 쓸 수 없다.
  */
@@ -69,45 +69,6 @@ async function req<T>(method: string, path: string, body?: unknown, signal?: Abo
   return data as T;
 }
 
-type BacktestRun = { runId: string; result: BacktestResult; chartSymbol: string; candles: Candle[]; failed: string[] };
-
-/** 서버 백테스트: 진행률을 한 줄씩 받다가 마지막에 결과를 받음 (진행률을 모르는 예전 서버는 결과만 한 번에 옴) */
-async function serverBacktest(body: unknown, opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void }): Promise<BacktestRun> {
-  const res = await fetch(`${connection.serverUrl}/api/backtest`, {
-    method: 'POST',
-    signal: opts.signal,
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/x-ndjson, application/json',
-      ...(connection.token ? { authorization: `Bearer ${connection.token}` } : {}),
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok || !res.body || !res.headers.get('content-type')?.includes('ndjson')) {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-    return data as BacktestRun;
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let rest: string[] = []; // 아직 줄바꿈이 안 온 조각들 (결과 줄은 수 MB 라 이어 붙이기를 마지막에 한 번만)
-  for (;;) {
-    const { done, value } = await reader.read();
-    const lines = (done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true })).split('\n');
-    for (let i = 0; i < lines.length - 1; i++) {
-      const text = rest.join('') + lines[i];
-      rest = [];
-      if (!text) continue;
-      const msg = JSON.parse(text) as { progress?: BacktestProgress; result?: BacktestRun; error?: string };
-      if (msg.error) throw new Error(msg.error);
-      if (msg.result) return msg.result;
-      if (msg.progress) opts.onProgress?.(msg.progress);
-    }
-    rest.push(lines[lines.length - 1]);
-    if (done) throw new Error('서버 연결이 끊겨 백테스트 결과를 받지 못했습니다. 다시 실행해 주세요');
-  }
-}
-
 export type BotMode = 'paper' | 'live';
 export interface Bot {
   id: string;
@@ -161,19 +122,12 @@ export const api = {
     return list.length;
   },
 
-  backtest: (body: {
-    strategy?: Strategy;
-    strategyId?: string;
-    from: number;
-    to: number;
-    source: 'binance' | 'synthetic';
-    config?: { initialCapital?: number; feeRate?: number; slippagePct?: number };
-  }, opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void } = {}) =>
-    B()
-      ? local.backtest(body, opts)
-      : serverBacktest(body, opts),
-  backtestCandles: (runId: string, symbol: string) =>
-    B() ? local.backtestCandles(runId, symbol) : req<Candle[]>('GET', `/backtest/${runId}/candles?symbol=${symbol}`),
+  /** 백테스트는 서버에 연결돼 있어도 항상 이 브라우저에서 계산 (서버는 봇 전용). 전략만 연결된 곳에서 불러옴 */
+  backtest: async (
+    { strategyId, ...body }: BacktestRequest & { strategyId: string },
+    opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void } = {},
+  ) => local.backtest(B() ? await local.strategy(strategyId) : await req<Strategy>('GET', `/strategies/${strategyId}`, undefined, opts.signal), body, opts),
+  backtestCandles: (runId: string, symbol: string) => local.backtestCandles(runId, symbol),
   universe: (s: Pick<Strategy, 'universe' | 'symbol'>) =>
     B()
       ? local.universe(s)

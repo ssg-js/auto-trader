@@ -16,7 +16,7 @@ import {
 /**
  * 브라우저 모드 — 매매 서버 없이 이 브라우저 안에서만 동작.
  *  - 전략: 이 기기의 localStorage 에 저장
- *  - 백테스트: core 엔진을 브라우저에서 그대로 실행 (서버와 같은 코드)
+ *  - 백테스트: core 엔진을 브라우저에서 그대로 실행. 매매 서버에 연결돼 있어도 백테스트는 여기서 함 (서버는 봇 전용)
  *  - 시세: Binance 공개 시세 주소(data-api.binance.vision, 키 불필요)를 직접 호출
  *  - 동기화 코드를 켜면 저장할 때마다 /api/sync 로 다른 기기와 맞춤 (./sync.ts)
  * API 키·주문은 전혀 다루지 않는다. 모의투자·실전 봇은 계속 켜져 있어야 하므로 매매 서버가 필요.
@@ -115,11 +115,10 @@ export const local = {
   },
 
   backtest: async (
-    body: BacktestRequest & { strategy?: Strategy; strategyId?: string },
+    strategy: Strategy,
+    body: BacktestRequest,
     opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void } = {},
   ) => {
-    const strategy = body.strategy ?? (body.strategyId ? readAll()[body.strategyId] : undefined);
-    if (!strategy) throw new Error('전략이 필요합니다');
     const { data, ...res } = await runBacktestJob(strategy, body, {
       market,
       loadCandles: (symbol, from, to, signal, onPart) => loadCandles(symbol, strategy.timeframe, from, to, signal, onPart),
