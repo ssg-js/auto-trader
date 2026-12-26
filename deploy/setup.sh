@@ -3,6 +3,9 @@
 # 사용: sudo bash setup.sh        (고정 IP 를 붙인 뒤 실행)
 set -euo pipefail
 
+# curl | bash 로 실행해도 끝까지 읽은 뒤 시작하도록 전체를 함수로 감쌈
+main() {
+
 REPO=https://github.com/ssg-js/auto-trader.git
 DIR=/opt/auto-trader
 export DEBIAN_FRONTEND=noninteractive
@@ -43,3 +46,6 @@ docker image prune -f >/dev/null
 echo
 echo "완료: https://$(sed -n 's/^SERVER_DOMAIN=//p' .env)"
 echo "접속 비밀번호 보기: sudo grep APP_TOKEN $DIR/deploy/.env"
+}
+
+main "$@" </dev/null
