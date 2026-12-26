@@ -56,11 +56,11 @@ const syncBeforeRead = () => Promise.race([syncQuietly(), new Promise((r) => set
 
 // ───────── 캔들 캐시 (같은 기간 반복 백테스트 빠르게) ─────────
 const candleCache = new Map<string, { at: number; data: Candle[] }>();
-async function loadCandles(symbol: string, timeframe: Timeframe, from: number, to: number, signal?: AbortSignal) {
+async function loadCandles(symbol: string, timeframe: Timeframe, from: number, to: number, signal?: AbortSignal, onPart?: (ratio: number) => void) {
   const key = `${symbol}:${timeframe}:${from}:${to}`;
   const hit = candleCache.get(key);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data;
-  const data = await market.fetchKlineRange(symbol, timeframe, from, to, undefined, signal);
+  const data = await market.fetchKlineRange(symbol, timeframe, from, to, undefined, signal, onPart);
   candleCache.set(key, { at: Date.now(), data });
   while (candleCache.size > 200) candleCache.delete(candleCache.keys().next().value!);
   return data;
@@ -122,7 +122,7 @@ export const local = {
     if (!strategy) throw new Error('전략이 필요합니다');
     const { data, ...res } = await runBacktestJob(strategy, body, {
       market,
-      loadCandles: (symbol, from, to, signal) => loadCandles(symbol, strategy.timeframe, from, to, signal),
+      loadCandles: (symbol, from, to, signal, onPart) => loadCandles(symbol, strategy.timeframe, from, to, signal, onPart),
       concurrency: 4,
       ...opts,
     });

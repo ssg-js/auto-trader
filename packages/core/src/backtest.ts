@@ -131,6 +131,61 @@ export function runPortfolioBacktest(
   data: Record<string, Candle[]>,
   cfg: Partial<BacktestConfig> = {},
 ): BacktestResult {
+  const steps = portfolioSteps(strategy, data, cfg);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** 한 번에 계산하는 시간(ms). 이만큼 계산하고 쉬어야 화면(시간·막대·취소 버튼)이 멈추지 않음 */
+const SLICE_MS = 24;
+const PROGRESS_EVERY_MS = 100;
+
+/** 다른 일(화면 그리기, 봇 시세 처리)에 차례를 넘김. setTimeout 과 달리 화면이 가려져 있어도 느려지지 않음 */
+const breathe = () =>
+  new Promise<void>((resolve) => {
+    const ch = new MessageChannel();
+    // 브라우저와 Node 의 타입이 달라 공통 부분만 적어 씀
+    const port = ch.port1 as unknown as { onmessage: (() => void) | null; close: () => void };
+    port.onmessage = () => {
+      port.close();
+      resolve();
+    };
+    ch.port2.postMessage(0);
+  });
+
+/** runPortfolioBacktest 와 같은 계산을 조금씩 나눠서 실행 (결과는 완전히 같음). onSlice 에서 throw 하면 멈춤 */
+export async function runPortfolioBacktestSliced(
+  strategy: Strategy,
+  data: Record<string, Candle[]>,
+  cfg: Partial<BacktestConfig> = {},
+  opts: { onSlice?: () => void; onProgress?: (ratio: number) => void } = {},
+): Promise<BacktestResult> {
+  const steps = portfolioSteps(strategy, data, cfg);
+  let sliceStart = Date.now();
+  let reported = sliceStart;
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    const now = Date.now();
+    if (now - sliceStart < SLICE_MS) continue;
+    if (now - reported >= PROGRESS_EVERY_MS) {
+      reported = now;
+      opts.onProgress?.(r.value);
+    }
+    await breathe();
+    opts.onSlice?.();
+    sliceStart = Date.now();
+  }
+}
+
+/** 계산 본체. 중간중간 진행률(0~1)을 내보내며, 이어서 부르면 계속 계산한다 */
+function* portfolioSteps(
+  strategy: Strategy,
+  data: Record<string, Candle[]>,
+  cfg: Partial<BacktestConfig>,
+): Generator<number, BacktestResult> {
   const config = { ...DEFAULT_BACKTEST_CONFIG, ...cfg };
   const slip = config.slippagePct / 100;
   const side = strategy.side ?? 'long';
@@ -228,7 +283,15 @@ export function runPortfolioBacktest(
   };
 
   // 모든 종목의 봉 시각을 합친 타임라인
-  const times = [...new Set(symbols.flatMap((s) => data[s].map((c) => c.openTime)))].sort((a, b) => a - b);
+  const timeSet = new Set<number>();
+  let totalBars = 0;
+  for (const s of symbols) {
+    for (const c of data[s]) timeSet.add(c.openTime);
+    totalBars += data[s].length;
+    yield 0;
+  }
+  const times = [...timeSet].sort((a, b) => a - b);
+  let doneBars = 0;
   const rank = new Map(symbols.map((s, i) => [s, i]));
 
   for (const t of times) {
@@ -244,6 +307,7 @@ export function runPortfolioBacktest(
         const i = idx[s];
         decideOnClose(strategy, { candles: data[s], cache: caches[s], index: i, position: null, price: data[s][i].close, seq: seq[s] });
         idx[s]++;
+        if (++doneBars % 16 === 0) yield doneBars / totalBars;
       }
       continue;
     }
@@ -289,6 +353,7 @@ export function runPortfolioBacktest(
       const dec = decideOnClose(strategy, ctx);
       if (dec.action === 'exit') pending.set(s, { action: 'exit' });
       else if (dec.action === 'enter') candidates.push({ symbol: s, stop: dec.stopPrice, take: dec.takePrice });
+      if (++doneBars % 16 === 0) yield doneBars / totalBars;
     }
     if (candidates.length) {
       const reserved = [...pending.values()].filter((p) => p.action === 'enter').length;

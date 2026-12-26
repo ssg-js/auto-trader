@@ -131,8 +131,8 @@ export function BacktestPage() {
     ac.abort();
     setNotice('백테스트를 취소했습니다. 기간을 줄이거나 종목 수를 줄이면 더 빨리 끝납니다.');
     setRunning(false);
-    setOverlay((o) => (o ? { ...o, stage: 'closing' } : o));
-    setTimeout(() => setOverlay((o) => (o?.stage === 'closing' && !job.current ? null : o)), FADE_MS);
+    setOverlay((o) => (o ? { ...o, stage: 'cancelled' } : o));
+    setTimeout(() => setOverlay((o) => (o?.stage === 'cancelled' && !job.current ? null : o)), FADE_MS);
   }, []);
 
   return (
