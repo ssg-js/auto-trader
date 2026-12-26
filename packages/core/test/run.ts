@@ -624,6 +624,9 @@ test('백테스트 실행: 진행률 알림, 취소하면 남은 시세 요청�
   assert.equal(seen.at(-1)!.phase, 'compute');
   assert.deepEqual(seen.filter((p) => p.phase === 'candles').map((p) => p.done), [0, 1, 2, 3, 4, 5, 6]);
 
+  // 초기 자본 0 → 수익률을 못 구하므로 실행하지 않고 안내
+  await assert.rejects(runBacktestJob(s, { ...span, config: { initialCapital: 0 } }, { market, loadCandles: async () => candles }), /초기 자본/);
+
   // 두 번째 종목을 받는 중에 취소 → AbortError, 남은 종목은 요청하지 않음
   const ac = new AbortController();
   const asked: string[] = [];
