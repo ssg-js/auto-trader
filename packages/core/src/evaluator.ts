@@ -13,6 +13,7 @@ import type {
   SequenceNode,
   SequenceStates,
   Strategy,
+  Trade,
 } from './types';
 import { basePattern, patternCount } from './types';
 
@@ -352,7 +353,7 @@ export function entryLevels(
   fillPrice: number,
   signalStop?: number,
   signalTake?: number,
-): { stopPrice?: number; takePrice?: number } | null {
+): { stopPrice?: number; takePrice?: number; partialPrice?: number } | null {
   const d = dirOf(side);
   const { stopLossPct, takeProfitPct, takeProfitRR, stopLossAt, takeProfitAt } = strategy.exit;
   let stopPrice: number | undefined;
@@ -374,7 +375,58 @@ export function entryLevels(
   } else if (takeProfitPct && takeProfitPct > 0) {
     takePrice = fillPrice * (1 + (d * takeProfitPct) / 100);
   }
-  return { stopPrice, takePrice };
+  // 분할 익절 가격. 최종 목표보다 멀면(목표가를 식으로 정한 경우) 나눠 팔 일이 없으므로 쓰지 않음
+  const { partial } = strategy.exit;
+  let partialPrice: number | undefined;
+  if (partial?.rr && partial.rr > 0 && stopPrice !== undefined) partialPrice = fillPrice + d * Math.abs(fillPrice - stopPrice) * partial.rr;
+  else if (partial?.pct && partial.pct > 0) partialPrice = fillPrice * (1 + (d * partial.pct) / 100);
+  if (partialPrice !== undefined && takePrice !== undefined && d * (takePrice - partialPrice) <= 0) partialPrice = undefined;
+  return { stopPrice, takePrice, ...(partialPrice !== undefined ? { partialPrice } : {}) };
+}
+
+/**
+ * 분할 익절 체결을 포지션에 반영: 수량·진입 수수료를 줄이고, 설정돼 있으면 손절가를 본전으로 올린다.
+ * 판 부분의 손익은 partial 에 남겨 두었다가 나머지를 정리할 때 거래 1건으로 합친다 (closedTrade).
+ */
+export function applyPartial(strategy: Strategy, pos: Position, fill: { price: number; qty: number; fee: number; time: number }): Position {
+  const d = dirOf(pos.side);
+  const qty = Math.min(fill.qty, pos.qty);
+  const entryFee = pos.entryFee * (qty / pos.qty);
+  const { pnl } = realizedPnl({ ...pos, qty, entryFee }, fill.price, fill.fee);
+  const next: Position = {
+    ...pos,
+    qty: pos.qty - qty,
+    entryFee: pos.entryFee - entryFee,
+    partial: { time: fill.time, price: fill.price, qty, fees: entryFee + fill.fee, pnl },
+  };
+  delete next.partialPrice;
+  if (strategy.exit.partial?.breakeven && (pos.stopPrice === undefined || d * (pos.entryPrice - pos.stopPrice) > 0)) next.stopPrice = pos.entryPrice;
+  return next;
+}
+
+/** 포지션을 정리한 거래 기록. 먼저 나눠 판 부분이 있으면 합쳐서 1건으로 (승률·평균이 부풀지 않게) */
+export function closedTrade(pos: Position, fill: { price: number; fee: number; time: number }, exitReason: ExitReason): Trade {
+  const { partial } = pos;
+  const rest = realizedPnl(pos, fill.price, fill.fee);
+  const qty = pos.qty + (partial?.qty ?? 0);
+  const pnl = rest.pnl + (partial?.pnl ?? 0);
+  // 전체 진입 금액 = 수량 × 진입가 + 진입 수수료 (수수료는 수량에 비례)
+  const cost = qty * pos.entryPrice + pos.entryFee * (qty / pos.qty);
+  return {
+    symbol: pos.symbol,
+    side: pos.side ?? 'long',
+    entryTime: pos.entryTime,
+    entryPrice: pos.entryPrice,
+    exitTime: fill.time,
+    exitPrice: partial ? (pos.qty * fill.price + partial.qty * partial.price) / qty : fill.price,
+    qty,
+    fees: pos.entryFee + fill.fee + (partial?.fees ?? 0),
+    pnl,
+    pnlPct: partial ? (pnl / cost) * 100 : rest.pnlPct,
+    barsHeld: pos.barsHeld,
+    exitReason,
+    ...(partial ? { partial } : {}),
+  };
 }
 
 /** 봉 진행 중 '가장 유리했던 가격' 갱신 (트레일링 스탑용) */
@@ -385,12 +437,13 @@ export function updatePeak(pos: Position, bar: { high: number; low: number }) {
 /**
  * 가격 기반 리스크 청산(손절/트레일링/익절). 봉 내부 고가/저가로 판정.
  * 같은 봉에서 익절·손절이 동시에 가능하면 보수적으로 손절 우선. 갭이면 시가 체결.
+ * portion 이 있으면 그 비율만 파는 분할 익절 — 체결 뒤 applyPartial 로 포지션을 고친다.
  */
 export function checkRiskExit(
   strategy: Strategy,
   pos: Position,
   bar: { open: number; high: number; low: number },
-): { price: number; reason: ExitReason } | null {
+): { price: number; reason: ExitReason; portion?: number } | null {
   const short = pos.side === 'short';
   const { stopLossPct, takeProfitPct, trailingStopPct } = strategy.exit;
 
@@ -411,6 +464,15 @@ export function checkRiskExit(
   const tp =
     pos.takePrice ??
     (takeProfitPct && takeProfitPct > 0 ? pos.entryPrice * (short ? 1 - takeProfitPct / 100 : 1 + takeProfitPct / 100) : undefined);
+  const sellPct = strategy.exit.partial?.sellPct;
+  if (pos.partialPrice !== undefined && sellPct && sellPct > 0 && sellPct < 100) {
+    const p = pos.partialPrice;
+    const d = short ? -1 : 1;
+    const reached = d * ((short ? bar.low : bar.high) - p) >= 0;
+    // 시가가 이미 최종 목표를 넘었으면 나눌 것 없이 전부 (아래에서 처리)
+    const past = tp !== undefined && d * (bar.open - tp) >= 0;
+    if (reached && !past) return { price: d * (bar.open - p) > 0 ? bar.open : p, reason: 'takeProfit', portion: sellPct / 100 };
+  }
   if (tp !== undefined) {
     if (!short && bar.high >= tp) return { price: Math.max(bar.open, tp), reason: 'takeProfit' };
     if (short && bar.low <= tp) return { price: Math.min(bar.open, tp), reason: 'takeProfit' };

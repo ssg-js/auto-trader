@@ -156,7 +156,7 @@ export function PriceChart({
         position: m.side === 'buy' ? ('belowBar' as const) : ('aboveBar' as const),
         color: m.kind === 'exit' ? (m.reason === 'takeProfit' ? '#22c993' : m.reason === 'stopLoss' ? '#f0506e' : '#8a94a6') : m.side === 'buy' ? '#7aa2ff' : '#c084fc',
         shape: m.side === 'buy' ? ('arrowUp' as const) : ('arrowDown' as const),
-        text: m.kind === 'exit' ? (EXIT_TEXT[m.reason ?? ''] ?? 'X') : m.side === 'buy' ? 'LONG' : 'SHORT',
+        text: m.partial ? 'TP½' : m.kind === 'exit' ? (EXIT_TEXT[m.reason ?? ''] ?? 'X') : m.side === 'buy' ? 'LONG' : 'SHORT',
       })),
       ...stages
         .filter((st) => st.stage < st.total) // 마지막 단계 = 진입 마커가 대신 표시

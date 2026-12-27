@@ -206,6 +206,7 @@ export function StrategyEditorPage() {
               <div className="exit-rows">
                 <StopRow s={s} setExit={setExit} />
                 <TakeRow s={s} setExit={setExit} />
+                <PartialRow s={s} setExit={setExit} />
                 <div className="exit-row">
                   <span className="lbl exit-name">
                     트레일링 스탑 <Help topic="trailing" />
@@ -655,6 +656,56 @@ function TakeRow({ s, setExit }: { s: Strategy; setExit: SetExit }) {
           <>
             <OperandEditor value={ex.takeProfitAt} only={PRICE_KINDS} onChange={(takeProfitAt) => setExit({ takeProfitAt })} />
             <div className="exit-text muted small">→ 진입 신호가 난 봉에서 잰 {operandText(ex.takeProfitAt, names)}에 닿으면 익절</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PartialRow({ s, setExit }: { s: Strategy; setExit: SetExit }) {
+  const p = s.exit.partial;
+  const long = s.side !== 'short';
+  const mode = !p ? 'none' : p.pct !== undefined ? 'pct' : 'rr';
+  const set = (x: Partial<NonNullable<Strategy['exit']['partial']>>) => setExit({ partial: { ...p!, ...x } });
+  return (
+    <div className="exit-row">
+      <span className="lbl exit-name up">
+        분할 익절 <Help topic="partial" />
+      </span>
+      <div className="exit-body">
+        <select
+          aria-label="분할 익절 방식"
+          value={mode}
+          onChange={(e) => {
+            const m = e.target.value;
+            if (m === 'none') return setExit({ partial: undefined });
+            setExit({ partial: { ...(m === 'rr' ? { rr: p?.rr ?? 1 } : { pct: p?.pct ?? 3 }), sellPct: p?.sellPct ?? 50, breakeven: p ? p.breakeven : true } });
+          }}
+        >
+          <option value="none">사용 안 함</option>
+          <option value="rr">손익비 (손절 폭 × R)</option>
+          <option value="pct">진입가 대비 %</option>
+        </select>
+        {p && (
+          <>
+            <label className="inline">
+              {mode === 'rr' ? '손절 폭의' : '진입가보다'}
+              {mode === 'rr' ? (
+                <NumInput min={0} step={0.5} value={p.rr} onChange={(rr) => set({ rr })} />
+              ) : (
+                <NumInput min={0} step={0.1} value={p.pct} onChange={(pct) => set({ pct })} />
+              )}
+              {mode === 'rr' ? '배' : '%'} {long ? '오르면' : '내리면'}
+            </label>
+            <label className="inline">
+              보유 수량의
+              <NumInput min={1} max={99} step={5} value={p.sellPct} onChange={(v) => set({ sellPct: v ?? 0 })} />% 먼저 {long ? '팔기' : '정리'}
+            </label>
+            <label className="inline">
+              <input type="checkbox" checked={!!p.breakeven} onChange={(e) => set({ breakeven: e.target.checked || undefined })} />
+              판 뒤 손절가를 본전(진입가)으로
+            </label>
           </>
         )}
       </div>

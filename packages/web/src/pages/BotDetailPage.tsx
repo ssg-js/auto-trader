@@ -60,11 +60,13 @@ export function BotDetailPage() {
     for (const t of data?.trades ?? []) {
       if (t.symbol !== sym) continue;
       const long = t.side !== 'short';
+      if (t.partial) ms.push({ time: t.partial.time, side: long ? 'sell' : 'buy', price: t.partial.price, reason: 'takeProfit', kind: 'exit', partial: true });
       ms.push(
         { time: t.entryTime, side: long ? 'buy' : 'sell', price: t.entryPrice, kind: 'entry' },
         { time: t.exitTime, side: long ? 'sell' : 'buy', price: t.exitPrice, reason: t.exitReason, kind: 'exit' },
       );
     }
+    if (pos?.partial) ms.push({ time: pos.partial.time, side: pos.side === 'short' ? 'buy' : 'sell', price: pos.partial.price, reason: 'takeProfit', kind: 'exit', partial: true });
     if (pos) ms.push({ time: pos.entryTime, side: pos.side === 'short' ? 'sell' : 'buy', price: pos.entryPrice, kind: 'entry' });
     const first = candles[0]?.openTime ?? 0;
     return ms.filter((m) => m.time >= first);
@@ -104,7 +106,8 @@ export function BotDetailPage() {
     return px ? a + dirOf(p.side) * (px - p.entryPrice) * p.qty - p.entryFee : a;
   }, 0);
   const equity = bot.paper ? bot.paper.cash + posList.reduce((a, p) => a + positionValue(p, prices[p.symbol] ?? p.entryPrice), 0) : undefined;
-  const realized = data.trades.reduce((s, t) => s + t.pnl, 0);
+  // 아직 들고 있는 종목에서 먼저 나눠 판 손익도 이미 번 돈
+  const realized = data.trades.reduce((s, t) => s + t.pnl, 0) + posList.reduce((s, p) => s + (p.partial?.pnl ?? 0), 0);
   const watchList = Object.entries(watch).sort((a, b) => b[1].stage - a[1].stage || a[1].since - b[1].since);
   const trace = sym ? bot.traces?.[sym] : undefined;
   const maxPos = maxPositionsOf(bot.strategy);
@@ -226,7 +229,7 @@ export function BotDetailPage() {
                     return (
                       <tr key={p.symbol} className={p.symbol === sym ? 'sel' : ''} onClick={() => setPicked(p.symbol)}>
                         <td>
-                          <b>{p.symbol}</b> <span className="muted small">{p.side === 'short' ? '숏' : '롱'} · {p.barsHeld}봉</span>
+                          <b>{p.symbol}</b> <span className="muted small">{p.side === 'short' ? '숏' : '롱'} · {p.barsHeld}봉{p.partial ? ' · 일부 익절함' : ''}</span>
                         </td>
                         <td className="r mono">{fmt.num(p.entryPrice, 4)}</td>
                         <td className="r mono">{fmt.num(px, 4)}</td>

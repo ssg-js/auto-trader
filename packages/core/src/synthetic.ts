@@ -17,7 +17,10 @@ export function syntheticCandles(count: number, timeframe: Timeframe = '1h', see
     const close = open * (1 + drift + (rand() - 0.5) * 0.02);
     const high = Math.max(open, close) * (1 + rand() * 0.006);
     const low = Math.min(open, close) * (1 - rand() * 0.006);
-    out.push({ openTime: t0 + i * step, open, high, low, close, volume: 50 + rand() * 150, closeTime: t0 + (i + 1) * step - 1 });
+    const volume = 50 + rand() * 150;
+    // 오른 봉일수록 사는 쪽이 많게 (난수를 더 뽑지 않아 가격 모양은 그대로)
+    const takerBuy = volume * Math.min(0.95, Math.max(0.05, 0.5 + (close / open - 1) * 20));
+    out.push({ openTime: t0 + i * step, open, high, low, close, volume, closeTime: t0 + (i + 1) * step - 1, takerBuy });
     price = close;
   }
   return out;

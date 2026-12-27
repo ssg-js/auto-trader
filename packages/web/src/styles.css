@@ -1703,6 +1703,10 @@ body.dnd-active * {
   gap: 8px;
   align-items: center;
 }
+.exit-body input[type='checkbox'] {
+  width: auto;
+  min-width: 0;
+}
 .exit-text {
   width: 100%;
 }

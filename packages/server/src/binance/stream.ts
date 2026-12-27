@@ -123,7 +123,7 @@ export class MarketStream extends EventEmitter {
           symbol: String(k.s).toUpperCase(),
           timeframe: k.i,
           closed: k.x,
-          candle: { openTime: k.t, closeTime: k.T, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v },
+          candle: { openTime: k.t, closeTime: k.T, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v, takerBuy: +k.V },
         };
         this.emit(body.stream ?? MarketStream.key(evt.symbol, evt.timeframe), evt);
       } catch {

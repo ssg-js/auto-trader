@@ -21,6 +21,7 @@ const toCandle = (k: RawKline): Candle => ({
   close: +k[4],
   volume: +k[5],
   closeTime: k[6],
+  takerBuy: k[9] === undefined ? undefined : +(k[9] as string),
 });
 
 /** 스테이블코인끼리의 페어는 '모든 종목' 감시에서 제외 (가격이 거의 안 움직임) */

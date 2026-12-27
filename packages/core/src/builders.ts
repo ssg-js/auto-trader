@@ -261,6 +261,20 @@ export function validateStrategy(s: Strategy): ValidationIssue[] {
   if (!hasExit) issues.push({ path: 'exit', message: '청산 조건 또는 익절/손절 중 하나는 설정해야 합니다' });
   if (ex.takeProfitRR && !ex.stopLossAt && !ex.stopLossPct)
     issues.push({ path: 'exit.takeProfitRR', message: '손익비(R) 익절은 손절(구조적 또는 %)이 있어야 계산됩니다' });
+  if (ex.partial) {
+    const { rr, pct, sellPct } = ex.partial;
+    if (!(rr && rr > 0) && !(pct && pct > 0)) issues.push({ path: 'exit.partial', message: '분할 익절을 어디서 할지(손절 폭의 배수 또는 %) 0보다 크게 정해야 합니다' });
+    if (!(sellPct >= 1 && sellPct <= 99)) issues.push({ path: 'exit.partial', message: '분할 익절로 파는 비율은 1~99%' });
+    if (rr && !ex.stopLossAt && !ex.stopLossPct) issues.push({ path: 'exit.partial', message: '손절 폭의 배수로 하는 분할 익절은 손절(가격 지정 또는 %)이 있어야 계산됩니다' });
+    // 같은 단위끼리만 미리 비교할 수 있음 (손절이 % 면 배수도 % 로 바꿔 비교)
+    const asPct = (r?: number, p?: number) => (r ? (ex.stopLossPct && !ex.stopLossAt ? r * ex.stopLossPct : undefined) : p);
+    const first = asPct(rr, pct);
+    const last = ex.takeProfitAt ? undefined : asPct(ex.takeProfitRR, ex.takeProfitPct);
+    if ((rr && ex.takeProfitRR && !ex.takeProfitAt && rr >= ex.takeProfitRR) || (first && last && first >= last - 1e-9))
+      issues.push({ path: 'exit.partial', message: '분할 익절은 최종 익절보다 가까워야 합니다' });
+    if (!ex.takeProfitRR && !ex.takeProfitPct && !ex.takeProfitAt && !ex.trailingStopPct && !ex.rule.children.some((c) => !c.disabled) && !ex.partial.breakeven)
+      issues.push({ path: 'exit.partial', message: '[경고] 분할 익절 뒤 남은 수량을 익절할 조건이 없어, 손절에 닿을 때까지 계속 들고 있습니다' });
+  }
   for (const [key, label] of [
     ['stopLossAt', '손절가'],
     ['takeProfitAt', '목표가'],

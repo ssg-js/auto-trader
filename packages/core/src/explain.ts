@@ -135,6 +135,12 @@ export function operandText(op: Operand, vars: Record<string, string> = VAR_NAME
         case 'RVOL':
           t = `상대 거래량(지난 ${p('days')}일 같은 시각 대비 배수)`;
           break;
+        case 'VWAP':
+          t = 'VWAP(오늘 평균 체결가)';
+          break;
+        case 'TAKER_BUY':
+          t = p('period') > 1 ? `최근 ${p('period')}봉 공격적 매수 비율(%)` : '공격적 매수 비율(%)';
+          break;
       }
       return `${ago(op.offset)}${t}`;
     }
@@ -177,6 +183,8 @@ const INDICATOR_HINT: Partial<Record<string, string>> = {
   ATR: 'ATR: 봉 하나가 평균적으로 움직이는 폭(변동성)',
   DAY_CHANGE: '당일 등락률: 오늘 첫 시가(UTC 0시 = 한국 오전 9시) 대비 지금 가격이 몇 % 올랐는지. 10 = 10% 상승',
   RVOL: '상대 거래량: 오늘 지금까지 거래량이 평소(지난 며칠 같은 시각까지) 거래량의 몇 배인지. 5 = 평소의 5배',
+  VWAP: 'VWAP: 오늘(한국 오전 9시부터) 거래된 가격을 거래량으로 가중한 평균. 가격이 위에 있으면 오늘 산 사람들이 평균적으로 이익이라는 뜻',
+  TAKER_BUY: '공격적 매수 비율: 거래량 중 기다리지 않고 시장가로 산 비율. 50보다 크면 사는 쪽이 더 급하다는 뜻',
 };
 
 function addHint(op: Operand, out: Set<string>) {
@@ -325,6 +333,15 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
       hint: `목표가 = 진입가 ${long ? '+' : '−'} (진입가와 손절가의 거리) × ${ex.takeProfitRR}`,
     });
   else if (ex.takeProfitPct) exit.push({ kind: 'cond', depth: 0, text: `익절: 진입가보다 ${ex.takeProfitPct}% ${long ? '오르면' : '내리면'}` });
+  if (ex.partial) {
+    const { rr, pct, sellPct, breakeven } = ex.partial;
+    exit.push({
+      kind: 'cond',
+      depth: 0,
+      text: `분할 익절: ${rr ? `손절 폭의 ${rr}배만큼` : `진입가보다 ${pct}%`} ${long ? '오르면' : '내리면'} ${sellPct}%만 먼저 ${long ? '팔기' : '정리'}${breakeven ? ', 남은 수량의 손절가는 본전(진입가)으로' : ''}`,
+      hint: '한 번만 실행됩니다. 남은 수량은 나머지 청산 조건으로 정리하고, 거래 기록에는 합쳐서 1건으로 남습니다.',
+    });
+  }
   if (ex.trailingStopPct)
     exit.push({
       kind: 'cond',
