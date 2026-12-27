@@ -58,6 +58,8 @@ export class BotRunner {
   private lastTickEmit = new Map<string, number>();
   private rank = new Map<string, number>();
   private stopped = false;
+  /** 메모리에 들고 있게 될 봉 수 (종목 수 × 종목당 최대 보관 봉) */
+  heldCandles = 0;
 
   constructor(
     private bot: Bot,
@@ -66,6 +68,8 @@ export class BotRunner {
     private broker: Broker,
     private net: 'mainnet' | 'testnet',
     private emit: (e: RunnerEvent) => void,
+    /** 다른 봇들이 쓰고 남은 봉 수 */
+    private candleRoom: () => number,
   ) {
     bot.positions ??= {};
     bot.prices ??= {};
@@ -90,6 +94,17 @@ export class BotRunner {
     const symbols = [...new Set([...universe.map((u) => u.symbol), ...Object.keys(this.bot.positions)])];
     if (!symbols.length) throw new Error('조건에 맞는 종목이 없습니다');
     symbols.forEach((sym, i) => this.rank.set(sym, i));
+
+    // 보유 중인 봇은 손절을 계속 지켜봐야 하므로 막지 않음
+    const need = symbols.length * this.keep;
+    const room = this.candleRoom();
+    if (need > room && !Object.keys(this.bot.positions).length) {
+      const fit = Math.max(0, Math.floor(room / this.keep));
+      throw new Error(
+        `서버 메모리가 부족해 시작하지 않았습니다. 이 전략은 ${symbols.length}개 종목 × ${this.keep.toLocaleString()}봉이 필요한데, 지금은 ${fit}개 종목까지 됩니다. 종목 수를 줄이거나, 더 긴 봉 주기를 쓰거나, 다른 봇을 중지하세요.`,
+      );
+    }
+    this.heldCandles = need;
 
     this.log('info', `시작: ${symbols.length}개 종목 · ${s.timeframe} · ${this.bot.mode === 'live' ? `실전/${this.net}` : '모의투자'} · 동시 보유 최대 ${maxPositionsOf(s)}`);
     const results = await mapLimit(symbols, BACKFILL_CONCURRENCY, async (sym) => {
@@ -142,6 +157,11 @@ export class BotRunner {
   /** 이 전략에 필요한 과거 봉 수 */
   private get warmup() {
     return Math.max(WARMUP, warmupBars(this.bot.strategy));
+  }
+
+  /** 종목당 메모리에 보관하는 최대 봉 수 */
+  private get keep() {
+    return Math.max(MAX_CANDLES, this.warmup + 100);
   }
 
   private async backfill(symbol: string) {
@@ -205,8 +225,7 @@ export class BotRunner {
       await this.backfill(sym);
     } else if (!last || e.candle.openTime > last.openTime) {
       list.push(e.candle);
-      const keep = Math.max(MAX_CANDLES, this.warmup + 100);
-      if (list.length > keep) list.splice(0, list.length - keep);
+      if (list.length > this.keep) list.splice(0, list.length - this.keep);
       this.candles.set(sym, list);
     }
     this.bot.lastCandleTime = Math.max(this.bot.lastCandleTime ?? 0, e.candle.closeTime);

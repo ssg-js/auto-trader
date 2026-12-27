@@ -17,6 +17,8 @@ export const config = {
   /** null = 모두 허용 (개발용) */
   allowedOrigins: process.env.ALLOWED_ORIGINS ? list(process.env.ALLOWED_ORIGINS) : production ? DEFAULT_ORIGINS : null,
   dataDir: process.env.DATA_DIR || './data',
+  /** 모든 봇이 메모리에 들고 있을 수 있는 봉 수 합계. 넘으면 서버가 메모리 부족으로 꺼져 다른 봇까지 멈춤 (기본값 = 512MB 서버에서 측정) */
+  maxTotalCandles: Number(process.env.MAX_TOTAL_CANDLES || 700_000),
   binance: {
     apiKey: process.env.BINANCE_API_KEY || '',
     apiSecret: process.env.BINANCE_API_SECRET || '',

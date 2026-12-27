@@ -78,7 +78,10 @@ export class BotManager extends EventEmitter {
     if (bot.mode === 'live' && !config.live.enabled) throw new Error('서버에서 실전 매매가 비활성화되어 있습니다');
     const broker = bot.mode === 'paper' ? new PaperBroker(bot.paper!) : new BinanceBroker();
     const net = this.netFor(bot.mode);
-    const runner = new BotRunner(bot, this.store, this.streams[net], broker, net, (e) => this.forward(e));
+    const runner = new BotRunner(bot, this.store, this.streams[net], broker, net, (e) => this.forward(e), () => {
+      const held = [...this.runners.values()].reduce((a, r) => a + r.heldCandles, 0);
+      return config.maxTotalCandles - held;
+    });
     this.runners.set(id, runner);
     try {
       await runner.start();
