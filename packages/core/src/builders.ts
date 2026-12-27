@@ -233,7 +233,8 @@ export function validateStrategy(s: Strategy): ValidationIssue[] {
   if (!s.entry.rule.children.some((c) => !c.disabled)) issues.push({ path: 'entry.rule', message: '진입 조건이 최소 1개 필요합니다' });
   const sz = s.entry.sizing;
   if (!(sz.value > 0)) issues.push({ path: 'entry.sizing', message: '진입 금액은 0보다 커야 합니다' });
-  if (sz.type === 'percentOfEquity' && sz.value > 100) issues.push({ path: 'entry.sizing', message: '자산 비율은 100% 이하' });
+  if (!['percentOfEquity', 'percentOfFree', 'fixedQuote'].includes(sz.type)) issues.push({ path: 'entry.sizing', message: '지원하지 않는 진입 금액 방식' });
+  if (sz.type !== 'fixedQuote' && sz.value > 100) issues.push({ path: 'entry.sizing', message: '진입 비율은 100% 이하' });
   const ex = s.exit;
   if (s.side !== 'long' && s.side !== 'short') issues.push({ path: 'side', message: '방향은 long 또는 short' });
   const hasStop = !!(ex.stopLossPct || ex.trailingStopPct || ex.stopLossAt);

@@ -278,7 +278,9 @@ export function explainStrategy(s: Strategy): StrategyExplanation {
   const long = s.side !== 'short';
   const tf = `${TF_TEXT[s.timeframe] ?? s.timeframe}봉`;
   const multi = isMultiSymbol(s);
-  const sizing = s.entry.sizing.type === 'percentOfEquity' ? `총 자산의 ${s.entry.sizing.value}%` : `${s.entry.sizing.value.toLocaleString('en-US')} USDT 고정`;
+  const sz = s.entry.sizing;
+  const sizing =
+    sz.type === 'percentOfEquity' ? `총 자산의 ${sz.value}%` : sz.type === 'percentOfFree' ? `남은 현금의 ${sz.value}%` : `${sz.value.toLocaleString('en-US')} USDT 고정`;
   const ex = s.exit;
 
   const entry: ExplainLine[] = [];
