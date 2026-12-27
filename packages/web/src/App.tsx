@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { api } from './api';
+import { api, connection } from './api';
 import { NavIcon } from './components/NavIcon';
 import { Toaster } from './components/Toast';
 import { MetaContext, useAsync } from './hooks';
@@ -31,7 +31,9 @@ function ScrollReset() {
 }
 
 export function App() {
-  const { data: meta, error } = useAsync(api.meta);
+  const { data: online, error } = useAsync(api.meta);
+  const { data: offline } = useAsync(api.offlineMeta);
+  const meta = online ?? (error ? offline : undefined);
   return (
     <MetaContext.Provider value={meta}>
       <HashRouter>
@@ -50,7 +52,7 @@ export function App() {
               </NavLink>
             ))}
             <div className="nav-foot">
-              {meta?.mode === 'browser' && <div className="net" title="서버 없이 이 브라우저 안에서 동작 중">브라우저 모드</div>}
+              {connection.browserMode && <div className="net" title="서버 없이 이 브라우저 안에서 동작 중">브라우저 모드</div>}
               {meta && meta.mode !== 'browser' && (
                 <div className={`net ${meta.live.enabled ? (meta.live.testnet ? 'testnet' : 'mainnet') : ''}`}>
                   {meta.live.enabled ? (meta.live.testnet ? '실전: TESTNET' : '실전: MAINNET') : '실전 비활성'}
@@ -61,7 +63,8 @@ export function App() {
           <main className="main">
             {error && (
               <div className="alert error">
-                서버에 연결할 수 없습니다 ({error}). 서버를 실행하거나 <NavLink to="/settings">설정</NavLink>에서 주소를 확인하세요.
+                매매 서버에 연결할 수 없습니다 ({error}). 전략과 백테스트는 그대로 쓸 수 있고 봇 화면만 안 됩니다.{' '}
+                <NavLink to="/settings">설정</NavLink>에서 주소를 확인하세요.
               </div>
             )}
             <Routes>

@@ -4,9 +4,9 @@ import { BROWSER_MODE_BOTS_MSG, local } from './local/backend';
 
 /**
  * 연결 방식
- *  - 서버 모드: 우리 매매 서버(/api)를 부름 (백테스트만은 항상 브라우저에서). 웹(개발)은 vite 프록시로 같은 origin, 모바일 앱은 설정에서 입력한 주소.
- *  - 브라우저 모드: 서버 없이 이 브라우저 안에서 전략 저장·백테스트 (Vercel 같은 정적 배포용).
- *    VITE_STANDALONE=1 로 빌드했고 설정에서 서버 주소를 넣지 않았을 때. 봇(모의/실전)은 쓸 수 없다.
+ *  - 전략·백테스트: 매매 서버 연결과 상관없이 항상 이 기기(브라우저)에서. 연결했다고 목록이 바뀌지 않는다.
+ *  - 봇(모의/실전): 매매 서버(/api)에서. 봇에 쓸 전략은 봇 화면에서 골라 서버에 올린다 (uploadStrategy).
+ *  - 브라우저 모드: VITE_STANDALONE=1 로 빌드했고 설정에 서버 주소가 없을 때. 봇만 쓸 수 없다.
  */
 const LS_URL = 'at.serverUrl';
 const LS_TOKEN = 'at.token';
@@ -105,33 +105,31 @@ const B = () => connection.browserMode;
 const noBots = (): Promise<never> => Promise.reject(new Error(BROWSER_MODE_BOTS_MSG));
 
 export const api = {
-  meta: (): Promise<Meta> => (B() ? local.meta() : req<Meta>('GET', '/meta').then((m) => ({ ...m, mode: 'server' as const }))),
-  health: () => req<{ ok: boolean }>('GET', '/health'),
+  /** 지표·템플릿은 이 앱(core) 것, 실전 설정 상태는 서버 것 */
+  meta: (): Promise<Meta> =>
+    B() ? local.meta() : Promise.all([local.meta(), req<Meta>('GET', '/meta')]).then(([m, s]) => ({ ...m, live: s.live, mode: 'server' as const })),
+  /** 서버에 연결하지 못했을 때도 전략·백테스트 화면은 쓸 수 있게 */
+  offlineMeta: (): Promise<Meta> => local.meta(),
 
-  strategies: () => (B() ? local.strategies() : req<Strategy[]>('GET', '/strategies')),
-  strategy: (id: string) => (B() ? local.strategy(id) : req<Strategy>('GET', `/strategies/${id}`)),
-  saveStrategy: (s: Strategy, isNew: boolean) =>
-    B()
-      ? local.saveStrategy(s, isNew)
-      : req<{ strategy: Strategy; warnings: ValidationIssue[] }>(isNew ? 'POST' : 'PUT', isNew ? '/strategies' : `/strategies/${s.id}`, s),
-  deleteStrategy: (id: string) => (B() ? local.deleteStrategy(id) : req('DELETE', `/strategies/${id}`)),
-  /** 백업 파일의 전략들을 지금 연결된 곳(브라우저 또는 서버)에 저장 */
-  importStrategies: async (list: Strategy[]) => {
-    if (B()) return local.importStrategies(list);
-    for (const s of list) await req('POST', '/strategies', s);
-    return list.length;
-  },
+  // 이 기기의 전략
+  strategies: local.strategies,
+  strategy: local.strategy,
+  saveStrategy: local.saveStrategy,
+  deleteStrategy: local.deleteStrategy,
+  importStrategies: local.importStrategies,
 
-  /** 백테스트는 서버에 연결돼 있어도 항상 이 브라우저에서 계산 (서버는 봇 전용). 전략만 연결된 곳에서 불러옴 */
+  // 매매 서버에 올려 둔 전략 (봇용)
+  serverStrategies: () => (B() ? noBots() : req<Strategy[]>('GET', '/strategies')),
+  /** 같은 id 는 서버 쪽을 덮어씀. 이미 만든 봇은 만들 때의 전략으로 계속 동작 */
+  uploadStrategy: (s: Strategy) => (B() ? noBots() : req<{ strategy: Strategy; warnings: ValidationIssue[] }>('POST', '/strategies', s)),
+  removeServerStrategy: (id: string) => (B() ? noBots() : req('DELETE', `/strategies/${id}`)),
+
   backtest: async (
     { strategyId, ...body }: BacktestRequest & { strategyId: string },
     opts: { signal?: AbortSignal; onProgress?: (p: BacktestProgress) => void } = {},
-  ) => local.backtest(B() ? await local.strategy(strategyId) : await req<Strategy>('GET', `/strategies/${strategyId}`, undefined, opts.signal), body, opts),
-  backtestCandles: (runId: string, symbol: string) => local.backtestCandles(runId, symbol),
-  universe: (s: Pick<Strategy, 'universe' | 'symbol'>) =>
-    B()
-      ? local.universe(s)
-      : req<{ count: number; symbols: { symbol: string; quoteVolume24h: number }[] }>('POST', '/universe', { universe: s.universe, symbol: s.symbol }),
+  ) => local.backtest(await local.strategy(strategyId), body, opts),
+  backtestCandles: local.backtestCandles,
+  universe: local.universe,
 
   candles: (symbol: string, timeframe: string, limit = 300) =>
     B() ? local.candles(symbol, timeframe, limit) : req<Candle[]>('GET', `/candles?symbol=${symbol}&timeframe=${timeframe}&limit=${limit}`),

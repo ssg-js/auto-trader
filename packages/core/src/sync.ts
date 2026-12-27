@@ -50,6 +50,18 @@ export function mergeSync(a: Partial<SyncData> | null | undefined, b: Partial<Sy
   return { strategies, deleted };
 }
 
+/** 저장 정보(version·시각)를 빼고 전략 내용이 같은지 — 기기의 전략과 서버에 올려 둔 전략 비교용. 키 순서는 무시 */
+export function sameStrategyContent(a: Strategy, b: Strategy): boolean {
+  const canon = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(canon)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, x]) => [k, canon(x)]))
+        : v;
+  const text = (s: Strategy) => JSON.stringify(canon({ ...s, version: 0, createdAt: 0, updatedAt: 0 }));
+  return text(a) === text(b);
+}
+
 // ───────── 동기화 코드 ─────────
 
 /** 헷갈리는 글자(0/O, 1/I) 뺀 32글자 — 256 의 약수라 치우침 없음 */

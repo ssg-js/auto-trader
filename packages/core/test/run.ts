@@ -36,6 +36,7 @@ import {
   val,
   validateStrategy,
   mergeSync,
+  sameStrategyContent,
   generateSyncCode,
   isValidSyncCode,
   normalizeSyncCode,
@@ -586,6 +587,15 @@ test('기기 간 동기화: 합치기 규칙', () => {
   assert.deepEqual(d, { q: now - 5 });
   // 이상한 입력은 무시
   assert.deepEqual(mergeSync(null, { strategies: [null as unknown as Strategy, { id: 1 } as unknown as Strategy] }, now).strategies, []);
+});
+
+test('서버에 올린 전략과 기기 전략 비교: 저장 정보·키 순서는 무시, 내용 차이만', () => {
+  const a = newStrategy({ name: 'A' });
+  const uploaded = JSON.parse(JSON.stringify({ ...a, version: 9, createdAt: 1, updatedAt: 2 })) as Strategy;
+  assert.equal(sameStrategyContent(a, uploaded), true);
+  assert.equal(sameStrategyContent(a, Object.fromEntries(Object.entries(uploaded).reverse()) as unknown as Strategy), true);
+  assert.equal(sameStrategyContent(a, { ...uploaded, exit: { ...uploaded.exit, stopLossPct: 7.5 } }), false);
+  assert.equal(sameStrategyContent(a, { ...uploaded, name: 'B' }), false);
 });
 
 test('기기 간 동기화: 코드 형식', () => {

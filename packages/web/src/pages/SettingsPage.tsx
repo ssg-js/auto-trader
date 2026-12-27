@@ -3,8 +3,6 @@ import type { Strategy } from '@auto-trader/core';
 import { api, connection } from '../api';
 import { Help } from '../components/Help';
 import { SyncCard } from '../components/SyncCard';
-import { toast } from '../components/Toast';
-import { localDb } from '../local/sync';
 import { useMeta } from '../hooks';
 
 const standaloneBuild = import.meta.env.VITE_STANDALONE === '1';
@@ -77,8 +75,8 @@ export function SettingsPage() {
           </h3>
           <p className="muted small">
             {connection.browserMode
-              ? '서버 없이 이 브라우저 안에서 전략 저장과 백테스트를 합니다. 모의투자·실전 봇을 쓰려면 아래에 매매 서버 주소를 넣으세요.'
-              : `매매 서버(${connection.serverUrl})에 연결돼 있습니다. 전략은 서버에 저장됩니다.`}
+              ? '서버 없이 이 브라우저 안에서 전략 저장과 백테스트를 합니다. 모의투자 봇을 쓰려면 아래에 매매 서버 주소를 넣으세요.'
+              : `매매 서버(${connection.serverUrl})에 연결돼 있습니다. 전략과 백테스트는 그대로 이 기기에서 쓰고, 봇에 쓸 전략만 봇 화면에서 골라 서버에 올립니다.`}
           </p>
           {!connection.browserMode && (
             <div className="row-end">
@@ -90,15 +88,12 @@ export function SettingsPage() {
         </section>
       )}
 
-      {connection.browserMode && <SyncCard />}
-      {standaloneBuild && !connection.browserMode && <MoveLocalCard />}
+      {standaloneBuild && <SyncCard />}
 
       <section className="card">
         <h3>전략 백업</h3>
         <p className="muted small">
-          {connection.browserMode
-            ? '브라우저 모드에서는 전략이 이 기기에 저장됩니다 (동기화를 켜면 다른 기기와도 맞춰짐). 파일로 받아 두면 언제든 되돌리거나 서버로 옮길 수 있습니다.'
-            : '지금 연결된 곳의 전략을 파일로 받거나, 파일의 전략을 가져옵니다.'}
+          전략은 이 기기에 저장됩니다 (동기화를 켜면 다른 기기와도 맞춰짐). 파일로 받아 두면 언제든 되돌릴 수 있습니다.
         </p>
         <div className="row-end">
           {backupMsg && <span className="small muted">{backupMsg}</span>}
@@ -126,7 +121,7 @@ export function SettingsPage() {
         <h3>서버 연결</h3>
         <p className="muted small">
           {standaloneBuild
-            ? '(선택) 매매 서버가 있으면 주소를 넣으세요. 비워 두면 브라우저 모드로 동작합니다.'
+            ? '(선택) 매매 서버가 있으면 주소를 넣으세요. 연결해도 전략 목록은 바뀌지 않고 봇을 쓸 수 있게 됩니다.'
             : '웹(개발)은 비워두면 됩니다. 모바일 앱에서는 매매 서버 주소를 입력하세요 (예: https://trader.example.com).'}
         </p>
         <div className="form-grid">
@@ -151,7 +146,7 @@ export function SettingsPage() {
         </div>
       </section>
 
-      {meta && meta.mode !== 'browser' && (
+      {meta?.mode === 'server' && (
         <section className="card">
           <h3>실전 매매 상태 (서버 설정)</h3>
           <table className="table kv">
@@ -178,43 +173,5 @@ export function SettingsPage() {
         </section>
       )}
     </div>
-  );
-}
-
-/** 서버에 연결한 뒤: 브라우저 모드 때 이 기기에 저장해 둔 전략을 서버로 복사 (이 기기 사본은 그대로 둠) */
-function MoveLocalCard() {
-  const [list] = useState(() => Object.values(localDb.all()));
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string>();
-  if (!list.length) return null;
-  const move = async () => {
-    setBusy(true);
-    setMsg(undefined);
-    try {
-      const n = await api.importStrategies(list);
-      toast(`전략 ${n}개를 서버로 옮겼습니다`);
-      setMsg(`${n}개 옮김. 같은 전략은 서버 쪽을 덮어씁니다. 다시 눌러도 중복으로 생기지 않습니다.`);
-    } catch (e) {
-      setMsg(`옮기지 못했습니다: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="card">
-      <h3>
-        이 기기의 전략을 서버로 <Help topic="moveToServer" />
-      </h3>
-      <p className="muted small">
-        브라우저 모드에서 이 기기에 저장해 둔 전략이 {list.length}개 있습니다 ({list.map((x) => x.name).slice(0, 3).join(', ')}
-        {list.length > 3 ? ' …' : ''}). 서버로 옮기면 봇에서 쓸 수 있고, 서버에 연결한 다른 기기에서도 보입니다.
-      </p>
-      <div className="row-end">
-        {msg && <span className="small muted">{msg}</span>}
-        <button className="btn primary" disabled={busy} onClick={move}>
-          {busy ? '옮기는 중…' : `전략 ${list.length}개 서버로 옮기기`}
-        </button>
-      </div>
-    </section>
   );
 }

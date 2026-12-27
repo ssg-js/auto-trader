@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { describeUniverse, dirOf, isMultiSymbol, positionValue } from '@auto-trader/core';
-import { api, type Bot, type BotMode } from '../api';
-import { Help, StrategyHelp } from '../components/Help';
+import { api, connection, type Bot, type BotMode } from '../api';
+import { BotStrategyPicker } from '../components/BotStrategyPicker';
+import { Help } from '../components/Help';
 import { NumInput } from '../components/NumInput';
 import { fmt, useAsync, useMeta, useServerEvents } from '../hooks';
 
@@ -11,14 +12,12 @@ export function BotsPage() {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const { data: bots, setData: setBots, reload } = useAsync(api.bots);
-  const { data: strategies } = useAsync(api.strategies);
 
-  const [strategyId, setStrategyId] = useState(params.get('strategy') ?? '');
+  const [strategyId, setStrategyId] = useState('');
   const [mode, setMode] = useState<BotMode>('paper');
   const [capital, setCapital] = useState(10_000);
   const [confirmText, setConfirmText] = useState('');
   const [err, setErr] = useState<string>();
-  const sid = strategyId || strategies?.[0]?.id || '';
 
   useServerEvents((e) => {
     if (e.type === 'bot') setBots((prev) => prev?.map((b) => (b.id === e.bot.id ? e.bot : b)));
@@ -28,7 +27,7 @@ export function BotsPage() {
     setErr(undefined);
     try {
       const bot = await api.createBot({
-        strategyId: sid,
+        strategyId,
         mode,
         paper: mode === 'paper' ? { initialCapital: capital } : undefined,
         confirm: mode === 'live' ? confirmText : undefined,
@@ -40,7 +39,7 @@ export function BotsPage() {
     }
   };
 
-  if (meta?.mode === 'browser')
+  if (connection.browserMode)
     return (
       <div className="page">
         <header className="page-head">
@@ -103,23 +102,9 @@ export function BotsPage() {
           </button>
         </div>
 
+        <BotStrategyPicker value={strategyId} onChange={setStrategyId} wanted={params.get('strategy') ?? undefined} />
+
         <div className="form-grid">
-          <label className="span2">
-            <span className="lbl">
-              전략 <StrategyHelp strategy={strategies?.find((x) => x.id === sid)} label="선택한 전략 설명" />
-            </span>
-            <select value={sid} onChange={(e) => setStrategyId(e.target.value)}>
-              {strategies?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            {(() => {
-              const cur = strategies?.find((x) => x.id === sid);
-              return cur ? <span className="muted small">{describeUniverse(cur)} · {cur.timeframe} · {cur.side === 'long' ? '롱' : '숏'}</span> : null;
-            })()}
-          </label>
           {mode === 'paper' && (
             <label>
               <span className="lbl">
@@ -159,7 +144,7 @@ export function BotsPage() {
         <div className="row-end">
           <button
             className={`btn ${mode === 'live' ? 'danger' : 'primary'}`}
-            disabled={!sid || (mode === 'live' && (!liveOk || confirmText !== meta?.live.confirmPhrase))}
+            disabled={!strategyId || (mode === 'live' && (!liveOk || confirmText !== meta?.live.confirmPhrase))}
             onClick={create}
           >
             {mode === 'live' ? '실전 봇 시작' : '모의투자 시작'}

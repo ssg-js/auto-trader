@@ -4,7 +4,7 @@ import { fmt } from '../hooks';
 import { localDb, syncCode, syncNow, useSyncStatus } from '../local/sync';
 import { Help } from './Help';
 
-/** 설정 화면: 기기 간 동기화 켜기/끄기 (브라우저 모드 전용) */
+/** 설정 화면: 기기 간 동기화 켜기/끄기 */
 export function SyncCard() {
   const status = useSyncStatus();
   const [code, setCode] = useState(syncCode.get());
