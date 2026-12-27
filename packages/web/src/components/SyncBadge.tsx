@@ -2,16 +2,11 @@ import { Link } from 'react-router-dom';
 import { fmt } from '../hooks';
 import { loginAvailable, syncNow, useSyncStatus } from '../local/sync';
 
-/** 로그인·동기화 상태 한 줄 */
+/** 로그인·동기화 상태 한 줄 (로그인한 경우만) */
 export function SyncBadge() {
   const s = useSyncStatus();
   if (!loginAvailable) return null;
-  if (s.state === 'off')
-    return (
-      <Link to="/settings" className="sync-badge link">
-        {s.message ? `⚠ ${s.message}` : '로그인하면 PC와 휴대폰의 전략이 자동으로 맞춰집니다 →'}
-      </Link>
-    );
+  if (s.state === 'off') return null; // 안내는 LoginInvite 가 함
   if (s.state === 'confirm')
     return (
       <Link to="/settings" className="sync-badge error">

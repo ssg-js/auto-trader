@@ -1,8 +1,11 @@
 import { describeRule, describeUniverse, hasScreen, uid, varNames, type Strategy } from '@auto-trader/core';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { StrategyHelp } from '../components/Help';
+import { LoginInvite } from '../components/LoginInvite';
 import { SyncBadge } from '../components/SyncBadge';
+import { toast } from '../components/Toast';
 import { useAsync, useMeta } from '../hooks';
 import { useOnSyncedChange } from '../local/sync';
 
@@ -11,6 +14,15 @@ export function StrategiesPage() {
   const nav = useNavigate();
   const { data, error, loading, reload } = useAsync(api.strategies);
   useOnSyncedChange(reload); // 다른 기기에서 바뀐 내용이 들어오면 목록 새로고침
+
+  // 이 화면에서 로그인하고 돌아왔을 때 (?login=ok)
+  const [params, setParams] = useSearchParams();
+  const loggedIn = params.get('login') === 'ok';
+  useEffect(() => {
+    if (!loggedIn) return;
+    toast('로그인했습니다');
+    setParams({}, { replace: true });
+  }, [loggedIn, setParams]);
 
   const fromTemplate = async (t: Strategy) => {
     const { strategy } = await api.saveStrategy({ ...structuredClone(t), id: uid('s') }, true);
@@ -29,6 +41,8 @@ export function StrategiesPage() {
           + 새 전략
         </Link>
       </header>
+
+      <LoginInvite />
 
       {error && <div className="alert error">서버 연결 실패: {error}</div>}
       {loading && <div className="muted">불러오는 중…</div>}

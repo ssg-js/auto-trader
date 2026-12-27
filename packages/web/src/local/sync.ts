@@ -150,7 +150,8 @@ export async function mergeIntoAccount() {
   await syncNow();
 }
 
-export const startLogin = () => window.location.assign('/api/auth/login');
+/** Google 로그인 시작. 끝나면 to 화면으로 돌아옴 */
+export const startLogin = (to: 'strategies' | 'settings') => window.location.assign(`/api/auth/login?to=${to}`);
 
 export async function logout() {
   const res = await fetch('/api/auth/logout', { method: 'POST' });
