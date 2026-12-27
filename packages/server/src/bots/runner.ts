@@ -36,6 +36,13 @@ export type RunnerEvent =
   | { type: 'trade'; botId: string; trade: Trade }
   | { type: 'tick'; botId: string; symbol: string; price: number; time: number };
 
+/** 시작하는 도중에 중지됨 (오류 아님) */
+export class BotStoppedError extends Error {
+  constructor() {
+    super('시작하는 중에 중지했습니다');
+  }
+}
+
 /**
  * 봇 1개의 실시간 실행기 — 종목 1개든 수백 개든 같은 구조. 모의/실전 차이는 주입되는 Broker 뿐.
  *  - 진행 중 봉(틱): 보유 종목이면 손절/익절/트레일링 즉시 체크
@@ -50,6 +57,7 @@ export class BotRunner {
   private flushTimer?: NodeJS.Timeout;
   private lastTickEmit = new Map<string, number>();
   private rank = new Map<string, number>();
+  private stopped = false;
 
   constructor(
     private bot: Bot,
@@ -77,13 +85,17 @@ export class BotRunner {
   async start() {
     const s = this.bot.strategy;
     const universe = await resolveUniverse(s, this.net);
+    this.throwIfStopped();
     // 대상 목록에서 빠졌더라도 보유 중인 종목은 계속 관리
     const symbols = [...new Set([...universe.map((u) => u.symbol), ...Object.keys(this.bot.positions)])];
     if (!symbols.length) throw new Error('조건에 맞는 종목이 없습니다');
     symbols.forEach((sym, i) => this.rank.set(sym, i));
 
     this.log('info', `시작: ${symbols.length}개 종목 · ${s.timeframe} · ${this.bot.mode === 'live' ? `실전/${this.net}` : '모의투자'} · 동시 보유 최대 ${maxPositionsOf(s)}`);
-    const results = await mapLimit(symbols, BACKFILL_CONCURRENCY, (sym) => this.backfill(sym));
+    const results = await mapLimit(symbols, BACKFILL_CONCURRENCY, async (sym) => {
+      if (!this.stopped) await this.backfill(sym);
+    });
+    this.throwIfStopped();
     const ok = symbols.filter((sym, i) => results[i].status === 'fulfilled' || this.bot.positions[sym]);
     const failed = symbols.filter((sym) => !ok.includes(sym));
     if (failed.length) this.log('warn', `과거 시세를 못 받아 제외: ${failed.slice(0, 10).join(', ')}${failed.length > 10 ? ` 외 ${failed.length - 10}개` : ''}`);
@@ -93,7 +105,11 @@ export class BotRunner {
     // 이전 실행의 단계 상태는 버리고 최근 과거 봉으로 다시 맞춘다 (끊긴 동안의 봉까지 반영)
     this.bot.seqState = {};
     this.bot.watch = {};
-    for (const sym of ok) this.primeSequences(sym);
+    for (const sym of ok) {
+      this.primeSequences(sym);
+      await new Promise((r) => setImmediate(r)); // 종목이 많아도 준비하는 동안 다른 봇·화면 요청이 멈추지 않게
+      this.throwIfStopped();
+    }
     const watching = Object.keys(this.bot.watch);
     if (watching.length) this.log('info', `단계 진행 중인 종목 ${watching.length}개: ${watching.slice(0, 8).join(', ')}${watching.length > 8 ? ' …' : ''}`);
 
@@ -108,6 +124,7 @@ export class BotRunner {
 
   /** keepRunning=true: 서버 종료 시 — 상태를 running 으로 남겨 재시작 때 자동 복구 */
   stop(reason = '사용자 중지', keepRunning = false) {
+    this.stopped = true;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     clearTimeout(this.flushTimer);
@@ -115,6 +132,11 @@ export class BotRunner {
     this.bot.stoppedAt = Date.now();
     this.log('info', `중지: ${reason}`);
     this.persist();
+  }
+
+  /** 준비(시세 받기)하는 동안 중지·삭제됐으면 여기서 끝냄 — 안 그러면 지운 봇이 되살아나 매매한다 */
+  private throwIfStopped() {
+    if (this.stopped) throw new BotStoppedError();
   }
 
   /** 이 전략에 필요한 과거 봉 수 */
@@ -198,6 +220,7 @@ export class BotRunner {
 
   /** 마감된 봉들을 한꺼번에 평가 */
   private async flush() {
+    if (this.stopped) return;
     const syms = [...this.closed].sort((a, b) => (this.rank.get(a) ?? 1e9) - (this.rank.get(b) ?? 1e9));
     this.closed.clear();
     const s = this.bot.strategy;
@@ -231,6 +254,7 @@ export class BotRunner {
 
     let free = maxPositionsOf(s) - Object.keys(this.bot.positions).length;
     for (const c of candidates) {
+      if (this.stopped) break;
       if (free <= 0) {
         this.log('info', `${c.sym}: 진입 신호, 그러나 동시 보유 한도(${maxPositionsOf(s)}) 가득 참`);
         continue;

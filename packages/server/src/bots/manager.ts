@@ -5,7 +5,7 @@ import { BinanceBroker } from '../brokers/binance';
 import { PaperBroker } from '../brokers/paper';
 import { config } from '../config';
 import type { Bot, BotMode, Store } from '../store';
-import { BotRunner, type RunnerEvent } from './runner';
+import { BotRunner, BotStoppedError, type RunnerEvent } from './runner';
 
 export const LIVE_CONFIRM_PHRASE = '실제 자금으로 매매합니다';
 
@@ -83,6 +83,8 @@ export class BotManager extends EventEmitter {
     try {
       await runner.start();
     } catch (err) {
+      // 도중에 중지·삭제됨: 상태는 stop() 이 이미 정리했고, 그 사이 새로 시작한 실행기를 건드리면 안 됨
+      if (err instanceof BotStoppedError) throw err;
       this.runners.delete(id);
       bot.status = 'error';
       bot.lastError = (err as Error).message;
@@ -130,7 +132,7 @@ export class BotManager extends EventEmitter {
   async resume() {
     for (const bot of this.store.listBots()) {
       if (bot.status !== 'running') continue;
-      bot.status = 'stopped';
+      // 상태는 running 그대로 둠: 복구 도중 서버가 다시 꺼져도 다음에 또 이어서 시작
       await this.start(bot.id).catch((err) => console.error(`[resume] ${bot.id}: ${err.message}`));
     }
   }
