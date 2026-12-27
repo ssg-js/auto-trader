@@ -6,14 +6,13 @@ import { StrategyHelp } from '../components/Help';
 import { LoginInvite } from '../components/LoginInvite';
 import { SyncBadge } from '../components/SyncBadge';
 import { toast } from '../components/Toast';
-import { useAsync, useMeta } from '../hooks';
-import { useOnSyncedChange } from '../local/sync';
+import { useMeta } from '../hooks';
+import { useLocalStrategies } from '../local/useStrategies';
 
 export function StrategiesPage() {
   const meta = useMeta();
   const nav = useNavigate();
-  const { data, error, loading, reload } = useAsync(api.strategies);
-  useOnSyncedChange(reload); // 다른 기기에서 바뀐 내용이 들어오면 목록 새로고침
+  const { data, reload } = useLocalStrategies();
 
   // 이 화면에서 로그인하고 돌아왔을 때 (?login=ok)
   const [params, setParams] = useSearchParams();
@@ -44,11 +43,8 @@ export function StrategiesPage() {
 
       <LoginInvite />
 
-      {error && <div className="alert error">서버 연결 실패: {error}</div>}
-      {loading && <div className="muted">불러오는 중…</div>}
-
       <div className="cards">
-        {data?.map((s) => (
+        {data.map((s) => (
           <div className="card strategy-card" key={s.id}>
             <div className="card-top">
               <span className="title-row">
@@ -106,7 +102,7 @@ export function StrategiesPage() {
         ))}
       </div>
 
-      {data && data.length === 0 && <div className="empty">아직 전략이 없습니다. 아래 템플릿으로 시작해 보세요.</div>}
+      {data.length === 0 && <div className="empty">아직 전략이 없습니다. 아래 템플릿으로 시작해 보세요.</div>}
 
       {meta && (
         <section className="section">
