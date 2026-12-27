@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { describeUniverse, isMultiSymbol, type BacktestProgress, type BacktestResult, type Candle } from '@auto-trader/core';
 import { api } from '../api';
@@ -25,25 +25,63 @@ const PRESETS = [
   ['1년', 365],
 ] as const;
 
+const daysAgo = (d: number) => fmt.date(Date.now() - d * DAY);
+
+/**
+ * 고친 설정을 이 창(앱)을 닫을 때까지 기억 — sessionStorage. 새로 열면 기본값부터 시작.
+ * 빠른 선택(오늘까지 n일)은 날짜 대신 일수로 기억해서, 날이 바뀌어도 "오늘까지"가 유지된다.
+ */
+interface Settings {
+  strategyId?: string;
+  preset?: number;
+  from: string;
+  to: string;
+  source: 'binance' | 'synthetic';
+  capital: number;
+  feePct: number;
+  slip: number;
+}
+const SS_SETTINGS = 'at.backtest.settings';
+function loadSettings(): Settings {
+  const base: Settings = { from: daysAgo(90), to: daysAgo(0), source: 'binance', capital: 10_000, feePct: 0.1, slip: 0.05 };
+  try {
+    const saved = { ...base, ...(JSON.parse(sessionStorage.getItem(SS_SETTINGS) ?? '{}') as Partial<Settings>) };
+    if (saved.preset) Object.assign(saved, { from: daysAgo(saved.preset), to: daysAgo(0) });
+    if (!(saved.capital > 0)) saved.capital = base.capital; // 칸을 비워 둔 채 나갔으면 기본값
+    return saved;
+  } catch {
+    return base;
+  }
+}
+
 export function BacktestPage() {
+  const [saved] = useState(loadSettings);
   const [params, setParams] = useSearchParams();
   const { data: strategies } = useLocalStrategies();
-  const strategyId = params.get('strategy') ?? strategies[0]?.id ?? '';
+  const strategyId = params.get('strategy') ?? (strategies.find((s) => s.id === saved.strategyId) ?? strategies[0])?.id ?? '';
   const strategy = strategies.find((s) => s.id === strategyId);
 
-  const [to, setTo] = useState(() => fmt.date(Date.now()));
-  const [from, setFrom] = useState(() => fmt.date(Date.now() - 90 * DAY));
-  const [source, setSource] = useState<'binance' | 'synthetic'>('binance');
-  const [capital, setCapital] = useState(10_000);
-  const [feePct, setFeePct] = useState(0.1);
-  const [slip, setSlip] = useState(0.05);
+  const [to, setTo] = useState(saved.to);
+  const [from, setFrom] = useState(saved.from);
+  const [source, setSource] = useState(saved.source);
+  const [capital, setCapital] = useState(saved.capital);
+  const [feePct, setFeePct] = useState(saved.feePct);
+  const [slip, setSlip] = useState(saved.slip);
   const [running, setRunning] = useState(false);
   // 지금 기간이 빠른 선택(오늘까지 n일)과 같으면 그 버튼을 켠다. 직접 고른 기간이면 아무것도 안 켬
   const activePreset = useMemo(() => {
     const today = fmt.date(Date.now());
     if (to !== today) return undefined;
-    return PRESETS.find(([, d]) => fmt.date(Date.now() - d * DAY) === from)?.[1];
+    return PRESETS.find(([, d]) => daysAgo(d) === from)?.[1];
   }, [from, to]);
+  useEffect(() => {
+    const now: Settings = { strategyId, preset: activePreset, from, to, source, capital, feePct, slip };
+    try {
+      sessionStorage.setItem(SS_SETTINGS, JSON.stringify(now));
+    } catch {
+      /* 저장 공간을 못 쓰면 기억만 안 함 */
+    }
+  }, [strategyId, activePreset, from, to, source, capital, feePct, slip]);
   const [err, setErr] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [overlay, setOverlay] = useState<{ stage: OverlayStage; progress?: BacktestProgress; startedAt: number } | null>(null);
@@ -182,8 +220,8 @@ export function BacktestPage() {
                 className={`chip${activePreset === d ? ' on' : ''}`}
                 aria-pressed={activePreset === d}
                 onClick={() => {
-                  setTo(fmt.date(Date.now()));
-                  setFrom(fmt.date(Date.now() - d * DAY));
+                  setTo(daysAgo(0));
+                  setFrom(daysAgo(d));
                 }}
               >
                 {l}
