@@ -1,12 +1,11 @@
 import { Link } from 'react-router-dom';
-import { connection } from '../api';
 import { fmt } from '../hooks';
 import { syncEnabled, syncNow, useSyncStatus } from '../local/sync';
 
-/** 브라우저 모드에서 기기 간 동기화 상태 한 줄 (동기화를 켠 경우만) */
+/** 기기 간 동기화 상태 한 줄 (동기화를 켠 경우만) */
 export function SyncBadge() {
   const s = useSyncStatus();
-  if (!connection.browserMode || !syncEnabled() || s.state === 'off') return null;
+  if (!syncEnabled() || s.state === 'off') return null;
   if (s.state === 'syncing') return <span className="sync-badge">⟳ 다른 기기와 맞추는 중…</span>;
   if (s.state === 'error')
     return (
