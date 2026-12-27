@@ -1810,10 +1810,18 @@ label.inline input {
   font: inherit;
   font-size: 12px;
 }
-.sync-badge.link {
-  cursor: pointer;
+.login-invite {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  border-color: rgba(122, 162, 255, 0.35);
+}
+.login-invite p {
+  margin: 0;
 }
 .google-btn {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -1834,6 +1842,13 @@ label.inline input {
   align-items: center;
   margin-top: 10px;
 }
+@media (max-width: 760px) {
+  .login-invite {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 /* ───────── 백테스트 로딩 창 (0.5초 넘게 걸리면 표시) ───────── */
 .alert.info {
   background: rgba(122, 162, 255, 0.08);

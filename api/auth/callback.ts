@@ -1,10 +1,11 @@
 import { exchangeCode, googleEnv } from '../_google.js';
 import { cookie, createSession, deleteSession, OAUTH_COOKIE, publicOrigin, readCookie, sha256Hex } from '../_lib.js';
 
-/** GET /api/auth/callback — Google 이 돌려보내는 곳. 확인증을 검증하고 세션을 만든 뒤 설정 화면으로 */
+/** GET /api/auth/callback — Google 이 돌려보내는 곳. 확인증을 검증하고 세션을 만든 뒤 로그인을 누른 화면으로 (실패하면 설정 화면에서 안내) */
 export async function GET(request: Request): Promise<Response> {
+  const [state, nonce, verifier, to] = (readCookie(request, OAUTH_COOKIE) ?? '').split('.');
   const finish = (result: 'ok' | 'cancel' | 'expired' | 'fail' | 'unready', session?: string) => {
-    const headers = new Headers({ location: `${publicOrigin()}/#/settings?login=${result}`, 'cache-control': 'no-store' });
+    const headers = new Headers({ location: `${publicOrigin()}/#/${result === 'ok' && to === 'strategies' ? 'strategies' : 'settings'}?login=${result}`, 'cache-control': 'no-store' });
     headers.append('set-cookie', cookie(OAUTH_COOKIE, '', 0));
     if (session) headers.append('set-cookie', session);
     return new Response(null, { status: 302, headers });
@@ -13,7 +14,6 @@ export async function GET(request: Request): Promise<Response> {
   const env = googleEnv();
   if (!env) return finish('unready');
   const q = new URL(request.url, publicOrigin()).searchParams;
-  const [state, nonce, verifier] = (readCookie(request, OAUTH_COOKIE) ?? '').split('.');
   if (!state || !nonce || !verifier || q.get('state') !== state) return finish('expired');
   if (q.get('error')) return finish(q.get('error') === 'access_denied' ? 'cancel' : 'fail');
   const code = q.get('code');
