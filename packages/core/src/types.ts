@@ -34,11 +34,13 @@ export interface Candle {
   close: number;
   volume: number;
   closeTime: number;
+  /** 거래량 중 시장가로 산 양 (공격적 매수). 자료가 없으면 비움 */
+  takerBuy?: number;
 }
 
 export type PriceField = 'open' | 'high' | 'low' | 'close' | 'volume';
 
-export type IndicatorType = 'SMA' | 'EMA' | 'RSI' | 'MACD' | 'BB' | 'ATR' | 'STOCH' | 'HIGHEST' | 'LOWEST' | 'VOLUME_SMA' | 'DAY_CHANGE' | 'RVOL';
+export type IndicatorType = 'SMA' | 'EMA' | 'RSI' | 'MACD' | 'BB' | 'ATR' | 'STOCH' | 'HIGHEST' | 'LOWEST' | 'VOLUME_SMA' | 'DAY_CHANGE' | 'RVOL' | 'VWAP' | 'TAKER_BUY';
 
 export interface IndicatorRef {
   type: IndicatorType;
@@ -202,6 +204,18 @@ export interface ExitConfig {
   takeProfitRR?: number;
   /** 목표가 직접 지정: 진입 신호가 난 봉에서 이 값을 계산해 목표가로 고정 (예: 넥라인, 진입가 + ATR×2) */
   takeProfitAt?: Operand;
+  /** 분할 익절: 최종 목표 전에 일부를 먼저 판다 */
+  partial?: PartialConfig;
+}
+
+export interface PartialConfig {
+  /** 어디서 팔지 — 손절 폭의 몇 배(rr) 또는 진입가 대비 %(pct) 중 하나 */
+  rr?: number;
+  pct?: number;
+  /** 보유 수량의 몇 % 를 팔지 (1~99) */
+  sellPct: number;
+  /** 팔고 나서 남은 수량의 손절가를 진입가(본전)로 옮김 */
+  breakeven?: boolean;
 }
 
 /**
@@ -272,6 +286,21 @@ export interface Position {
   /** 진입 시 고정된 손절가 / 목표가 */
   stopPrice?: number;
   takePrice?: number;
+  /** 분할 익절할 가격. 진입할 때 정하고, 일부를 팔고 나면 지운다 */
+  partialPrice?: number;
+  /** 이미 나눠 판 부분 (qty·entryFee 는 남은 수량 기준) */
+  partial?: PartialExit;
+}
+
+/** 분할 익절로 먼저 판 부분 */
+export interface PartialExit {
+  time: number;
+  price: number;
+  qty: number;
+  /** 이 부분의 진입 + 청산 수수료 */
+  fees: number;
+  /** 수수료 차감 손익 */
+  pnl: number;
 }
 
 export type ExitReason = 'rule' | 'takeProfit' | 'stopLoss' | 'trailingStop' | 'endOfData' | 'manual';
@@ -289,6 +318,8 @@ export interface Trade {
   pnlPct: number; // 진입 금액 대비 %
   barsHeld: number;
   exitReason: ExitReason;
+  /** 분할 익절이 있었으면 먼저 판 부분. qty·fees·pnl 은 전체 합계, exitPrice 는 평균 청산가 */
+  partial?: PartialExit;
 }
 
 export interface EquityPoint {

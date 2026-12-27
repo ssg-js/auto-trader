@@ -152,6 +152,7 @@ export function TradesTable({ trades, showSymbol }: { trades: Trade[]; showSymbo
                 {fmt.num(t.pnl)} <span className="small">({fmt.pct(t.pnlPct)})</span>
               </td>
               <td>
+                {t.partial && <span className="tag tag-takeProfit">분할 익절</span>}
                 <span className={`tag tag-${t.exitReason}`}>{EXIT_REASON_LABEL[t.exitReason] ?? t.exitReason}</span>
               </td>
             </tr>

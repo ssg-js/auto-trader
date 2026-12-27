@@ -20,6 +20,8 @@ export interface PendingOrder {
   signalStop?: number;
   signalTake?: number;
   reason?: ExitReason;
+  /** 분할 익절로 일부만 파는 주문 */
+  part?: boolean;
 }
 
 export interface Bot {

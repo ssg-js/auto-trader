@@ -51,7 +51,7 @@ export function aiStrategyPrompt(idea: string): string {
 
 # 동작 방식
 - 봉이 마감될 때마다 조건을 평가하고, 참이면 다음 봉 시가에 진입한다. 봉이 진행 중일 때는 판단하지 않는다.
-- 손절·익절 가격은 봉 안에서 닿으면 바로 체결된다. 한 종목에 포지션은 하나뿐이고 물타기·분할 매수·분할 매도는 없다.
+- 손절·익절 가격은 봉 안에서 닿으면 바로 체결된다. 한 종목에 포지션은 하나뿐이고 물타기·분할 매수는 없다. 나눠 파는 것은 분할 익절(partial) 한 번만 된다.
 - 전략 하나는 봉 주기 하나만 쓴다.
 
 # 전략 (최상위)
@@ -64,8 +64,8 @@ export function aiStrategyPrompt(idea: string): string {
 - screen(선택): group. 종목을 고르는 조건(예: 당일 10% 이상 상승). sequence 와 position 값은 쓸 수 없음
 - variables(선택): [{"id","name","value":값}] 여러 곳에서 다시 쓸 계산값
 - entry: {"rule":group, "sizing":{"type":"percentOfEquity"(총 자산의 %) | "percentOfFree"(남은 현금의 %) | "fixedQuote"(USDT 금액),"value":숫자}}
-- exit: {"rule":group(없으면 children 을 빈 배열로), 그리고 필요한 것만: "stopLossPct", "takeProfitPct", "trailingStopPct"(모두 % 숫자), "stopLossAt":값(손절가), "takeProfitAt":값(목표가), "takeProfitRR":숫자(손절 폭의 몇 배)}
-  손절은 반드시 하나 넣는다. stopLossAt 과 takeProfitAt 은 진입 신호가 난 봉에서 계산해 고정된다.
+- exit: {"rule":group(없으면 children 을 빈 배열로), 그리고 필요한 것만: "stopLossPct", "takeProfitPct", "trailingStopPct"(모두 % 숫자), "stopLossAt":값(손절가), "takeProfitAt":값(목표가), "takeProfitRR":숫자(손절 폭의 몇 배), "partial":{"rr":숫자(손절 폭의 몇 배) 또는 "pct":숫자(진입가 대비 %), "sellPct":먼저 팔 비율 1~99, "breakeven":true 면 판 뒤 손절가를 진입가로 옮김}}
+  손절은 반드시 하나 넣는다. stopLossAt 과 takeProfitAt 은 진입 신호가 난 봉에서 계산해 고정된다. partial 은 최종 익절보다 가까운 곳에서 일부만 먼저 파는 분할 익절이다.
 
 # 조건 블록 (모든 블록에 겹치지 않는 id 필요)
 - group: {"id","type":"group","op":"AND"|"OR","children":[블록...]} "negate":true 면 결과를 뒤집음
@@ -364,6 +364,15 @@ export function parseStrategyJson(answer: string): ParsedStrategy {
       ...pct('stopLossPct'),
       ...pct('trailingStopPct'),
       ...pct('takeProfitRR'),
+      ...(isObj(exit.partial)
+        ? {
+            partial: {
+              ...(num(exit.partial.rr) ? { rr: num(exit.partial.rr) } : num(exit.partial.pct) ? { pct: num(exit.partial.pct) } : {}),
+              sellPct: num(exit.partial.sellPct) ?? 50,
+              ...(exit.partial.breakeven === true ? { breakeven: true } : {}),
+            },
+          }
+        : {}),
       ...(exit.stopLossAt ? { stopLossAt: operand(exit.stopLossAt, 'exit.stopLossAt') } : {}),
       ...(exit.takeProfitAt ? { takeProfitAt: operand(exit.takeProfitAt, 'exit.takeProfitAt') } : {}),
     },

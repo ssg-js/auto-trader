@@ -320,6 +320,95 @@ test('켤 때 거래소에 연결할 수 없으면 error 로 두고, 연결되�
   assert.equal(t.ex.open('STOP_LOSS').length, 1);
 });
 
+const PART = { partial: { rr: 1, sellPct: 50, breakeven: true }, takeProfitPct: 20 };
+const SELL = (t: { ex: FakeBinance }) => t.ex.orders.filter((o) => o.side === 'SELL' && o.type === 'MARKET');
+
+test('분할 익절: 절반 팔고 남은 수량에 본전 손절을 다시 건다 → 정리하면 거래 1건', async () => {
+  const t = await setup('live', PART);
+  await t.tick(100, true);
+  t.ex.move(105);
+  await t.tick(105);
+  assert.equal(SELL(t).length, 1);
+  const pos = t.bot().positions.AAAUSDT;
+  assert.ok(Math.abs(pos.qty - 0.25) < 0.002);
+  assert.equal(t.trades().length, 0, '아직 들고 있으므로 거래 기록 없음');
+  const [stop] = t.ex.open('STOP_LOSS');
+  assert.equal(t.ex.open('STOP_LOSS').length, 1);
+  assert.equal(stop.stopPrice, 100);
+  assert.ok(Math.abs(stop.qty - pos.qty) < 0.002);
+  await t.tick(106); // 다시 닿아도 또 나눠 팔지 않음
+  assert.equal(SELL(t).length, 1);
+  t.ex.move(100);
+  await t.tend();
+  assert.deepEqual(t.bot().positions, {});
+  const [trade] = t.trades();
+  assert.equal(t.trades().length, 1);
+  assert.equal(trade.exitReason, 'stopLoss');
+  assert.ok(trade.pnl > 0 && trade.partial!.pnl > trade.pnl);
+  assert.ok(Math.abs(trade.pnl - (t.ex.usdt - 1000)) < 0.06, `기록 ${trade.pnl} / 실제 ${t.ex.usdt - 1000}`);
+});
+
+test('분할 익절: 매도 응답이 끊겨도 두 번 팔지 않고, 서버가 죽었다 켜져도 일부만 판 것으로 되찾는다', async () => {
+  const t = await setup('live', PART);
+  await t.tick(100, true);
+  t.ex.move(105);
+  t.ex.faults.push({ match: BUY, kind: 'lost' }, ...Array.from({ length: 3 }, () => ({ match: 'GET /api/v3/order', kind: 'drop' as const })));
+  // 취소 확인에도 같은 조회를 쓰므로, 취소가 끝난 뒤부터 끊기게 한다
+  const drops = t.ex.faults.splice(1);
+  const seen = t.ex.orders.length;
+  const going = t.tick(105);
+  while (t.ex.orders.length === seen) await sleep(0);
+  t.ex.faults.push(...drops);
+  await going;
+  assert.equal(t.bot().pending!.AAAUSDT?.part, true);
+  await t.tick(107);
+  assert.equal(SELL(t).length, 1, '결과를 모르는 동안 또 팔면 안 됨');
+  t.m.shutdown();
+  const n = t.boot();
+  await n.m.resume();
+  assert.equal(SELL(t).length, 1);
+  assert.ok(Math.abs(n.bot().positions.AAAUSDT.qty - 0.25) < 0.002);
+  assert.equal(n.bot().positions.AAAUSDT.partialPrice, undefined);
+  assert.deepEqual(t.ex.open('STOP_LOSS').map((o) => o.stopPrice), [100]);
+});
+
+test('분할 익절: 매도가 거절되면 원래 손절을 전체 수량에 다시 건다', async () => {
+  const t = await setup('live', PART);
+  await t.tick(100, true);
+  t.ex.move(105);
+  t.ex.faults.push({ match: BUY, kind: 'reject' });
+  await t.tick(105);
+  assert.equal(SELL(t).length, 0);
+  assert.deepEqual(t.ex.open('STOP_LOSS').map((o) => o.stopPrice), [95]);
+  assert.ok(t.ex.open('STOP_LOSS')[0].qty > 0.49);
+});
+
+test('분할 익절: 나누면 최소 금액이 안 되면 사지 않고, 산 뒤라면 나누지 않는다. 모의투자도 같은 흐름', async () => {
+  const t = await setup('live', { ...PART, partial: { ...PART.partial, sellPct: 5 } }); // 50 USDT 의 5% = 2.5
+  await t.tick(100, true);
+  assert.equal(t.ex.orders.length, 0);
+  assert.match(t.text(), /분할 익절로 나누면 금액이 작아/);
+
+  const u = await setup('live', PART);
+  await u.tick(100, true);
+  u.bot().strategy.exit.partial!.sellPct = 5;
+  u.ex.move(105);
+  await u.tick(105);
+  assert.equal(SELL(u).length, 0);
+  assert.equal(u.ex.open('STOP_LOSS').length, 1);
+  assert.match(u.text(), /분할 익절을 건너뜁니다/);
+
+  const p = await setup('paper', PART);
+  const start = p.bot().paper!.cash;
+  await p.tick(100, true);
+  await p.tick(106);
+  assert.ok(p.bot().positions.AAAUSDT.partial);
+  await p.tick(99);
+  const [trade] = p.trades();
+  assert.ok(trade.partial);
+  assert.ok(Math.abs(p.bot().paper!.cash - start - trade.pnl) < 1e-6);
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try {

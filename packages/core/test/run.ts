@@ -4,6 +4,8 @@ import {
   decideOnClose,
   dayChange,
   relativeVolume,
+  vwap,
+  takerBuyRatio,
   warmupBars,
   IndicatorCache,
   type EvalContext,
@@ -760,7 +762,7 @@ test('AI 답변이 엉성해도: 빠진 칸은 채우고, 틀린 곳은 어디�
     ['```json\n{"name": "잘린', /읽을 수 없습니다/],
     ['[]', /없습니다|객체여야/],
     ['{}', /진입 조건이 최소 1개/],
-    [cond({ kind: 'indicator', indicator: { type: 'VWAP' } }), /모르는 지표 "VWAP"/],
+    [cond({ kind: 'indicator', indicator: { type: 'SUPERTREND' } }), /모르는 지표 "SUPERTREND"/],
     [cond({ kind: 'indicator', indicator: { type: 'constructor' } }), /모르는 지표/],
     [cond({ kind: 'indicator', indicator: { type: 'RSI', params: { length: 9 } } }), /없는 설정 "length"/],
     [cond({ kind: 'price', field: 'close', offset: -1 }), /0 이상의 정수/],
@@ -797,6 +799,113 @@ test('봇 성적: 거래를 종목별로 합치고, 지표는 백테스트와 �
   // 막 시작한 봇: 거래도 자산 기록도 없음 → NaN 없이 0
   assert.ok(Object.values(computeMetrics([], [], 10_000, [], '1h')).every(Number.isFinite));
   assert.deepEqual(summarizeBySymbol([]), []);
+});
+
+test('VWAP: 하루마다 새로 시작하고, 하루 중간부터 받은 날은 비운다', () => {
+  const H = 3_600_000;
+  const bar = (h: number, p: number, volume: number): Candle => ({ openTime: h * H, open: p, high: p + 1, low: p - 1, close: p, volume, closeTime: (h + 1) * H - 1 });
+  const r = vwap([bar(22, 5, 1), bar(23, 6, 1), bar(24, 10, 1), bar(25, 20, 3), ...Array.from({ length: 22 }, (_, i) => bar(26 + i, 20, 0)), bar(48, 7, 2)]);
+  assert.ok(Number.isNaN(r[0]) && Number.isNaN(r[1]));
+  close(r[2], 10);
+  close(r[3], (10 + 60) / 4);
+  close(r[25], 17.5);
+  close(r[26], 7);
+  assert.ok(warmupBars(newStrategy({ timeframe: '5m', entry: { rule: newGroup('AND', [newCondition(price('close'), '>', ind('VWAP'))]), sizing: { type: 'percentOfEquity', value: 10 } } })) >= 288);
+});
+
+test('공격적 매수 비율: n봉 합계 기준, 자료가 없는 봉이 끼면 비운다. 거래소 캔들에서 읽는다', async () => {
+  const cs = mk([1, 1, 1, 1, 1]).map((c, i) => ({ ...c, volume: i === 3 ? 0 : 10, takerBuy: [2, 8, 6, 0, undefined][i] }));
+  const one = takerBuyRatio(cs, 1);
+  close(one[0], 20);
+  close(one[1], 80);
+  assert.ok(Number.isNaN(one[3]) && Number.isNaN(one[4]));
+  const two = takerBuyRatio(cs, 2);
+  assert.ok(Number.isNaN(two[0]) && Number.isNaN(two[4]));
+  close(two[1], 50);
+  close(two[3], 60);
+  const market = createMarketData(async <T,>() => [[0, '1', '2', '0.5', '1.5', '100', 59_999, '150', 7, '61', '90', '0']] as T);
+  assert.equal((await market.fetchKlines('AAAUSDT', '1m', { limit: 1 }))[0].takerBuy, 61);
+});
+
+/** 첫 봉에서 신호 → 둘째 봉 시가 100 에 진입 (수수료·체결 오차 없음, 손절 5%) */
+const partialRun = (bars: [number, number, number, number][], exit: Partial<Strategy['exit']>, side: 'long' | 'short' = 'long', cfg = { feeRate: 0, slippagePct: 0 }) => {
+  const cs: Candle[] = [[100, 100, 100, 100], ...bars].map(([open, high, low, c], i) => ({ openTime: i * 60_000, open, high, low, close: c, volume: 1, closeTime: i * 60_000 + 59_999 }));
+  const s = newStrategy({
+    side,
+    timeframe: '1m',
+    entry: { rule: newGroup('AND', [newCondition(price('volume'), '>', val(0))]), sizing: { type: 'percentOfEquity', value: 50 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 5, ...exit },
+  });
+  assert.deepEqual(validateStrategy(s).filter((i) => !i.message.startsWith('[경고]')), []);
+  const r = runBacktest(s, cs, { initialCapital: 1000, ...cfg });
+  return { r, t: r.trades[0] };
+};
+const HALF = { partial: { rr: 1, sellPct: 50, breakeven: true }, takeProfitRR: 3 };
+
+test('분할 익절: 절반 팔고 본전 손절 / 목표까지 / 본전 이동 없음 / 숏', () => {
+  // 1R(105)에서 절반, 되돌아와 본전(100)에 나머지 → +2.5%
+  const a = partialRun([[100, 106, 99, 104], [104, 104, 99, 99]], HALF);
+  assert.equal(a.t.exitReason, 'stopLoss');
+  close(a.t.partial!.price, 105);
+  close(a.t.exitPrice, 102.5);
+  close(a.t.pnlPct, 2.5);
+  close(a.t.pnl, 12.5);
+  close(a.t.qty, 5);
+  // 3R(115)까지 → (5 + 15) / 2
+  close(partialRun([[100, 106, 99, 104], [104, 116, 104, 115]], HALF).t.pnlPct, 10);
+  // 본전으로 옮기지 않으면 원래 손절(95) → (5 - 5) / 2
+  close(partialRun([[100, 106, 99, 104], [104, 104, 94, 95]], { ...HALF, partial: { rr: 1, sellPct: 50 } }).t.pnlPct, 0);
+  // 숏: 95 에서 절반, 100 에 나머지
+  const s = partialRun([[100, 101, 94, 96], [96, 101, 96, 101]], HALF, 'short');
+  close(s.t.partial!.price, 95);
+  close(s.t.pnlPct, 2.5);
+  // % 방식 + 비율
+  close(partialRun([[100, 104, 99, 104], [104, 104, 99, 99]], { partial: { pct: 4, sellPct: 25, breakeven: true }, takeProfitPct: 10 }).t.pnlPct, 1);
+});
+
+test('분할 익절: 한 봉 안에서 겹칠 때', () => {
+  // 손절과 겹치면 손절 우선 (나눠 팔지 않음)
+  const a = partialRun([[100, 106, 94, 100]], HALF);
+  assert.equal(a.t.partial, undefined);
+  close(a.t.pnlPct, -5);
+  // 분할가를 찍고 본전 아래로 마감 → 같은 봉에서 본전 정리
+  const b = partialRun([[100, 106, 96, 98], [200, 200, 200, 200]], HALF);
+  close(b.t.pnlPct, 2.5);
+  assert.equal(b.t.exitTime, 60_000);
+  // 한 봉에 최종 목표까지 → 두 번 나눠 체결
+  close(partialRun([[100, 116, 99, 116]], HALF).t.pnlPct, 10);
+  // 시가가 이미 최종 목표 위 → 나누지 않고 전부 시가에
+  const g = partialRun([[100, 101, 99, 100], [120, 121, 119, 120]], HALF);
+  assert.equal(g.t.partial, undefined);
+  close(g.t.pnlPct, 20);
+});
+
+test('분할 익절: 수수료를 넣어도 거래 손익 합계 = 자산 변화, 거래는 1건', () => {
+  const cfg = { feeRate: 0.001, slippagePct: 0.05 };
+  const { r, t } = partialRun([[100, 106, 99, 104], [104, 104, 99, 99], [99, 107, 98, 106], [106, 106, 106, 106]], HALF, 'long', cfg);
+  close(r.trades.reduce((x, y) => x + y.pnl, 0), r.metrics.finalEquity - 1000, 1e-8);
+  assert.equal(r.perSymbol[0].trades, r.trades.length);
+  close(t.pnl, (t.exitPrice - t.entryPrice) * t.qty - t.fees, 1e-8);
+  // 합성 캔들 여러 전략에서도 성립
+  for (const side of ['long', 'short'] as const) {
+    const s = newStrategy({ side, entry: { rule: newGroup('AND', [newCondition(ind('TAKER_BUY'), '>', val(52)), newCondition(price('close'), '>', ind('VWAP'))]), sizing: { type: 'percentOfEquity', value: 30 } }, exit: { rule: newGroup('OR', []), stopLossPct: 2, trailingStopPct: 4, ...HALF } });
+    const x = runBacktest(s, syntheticCandles(1500));
+    assert.ok(x.trades.some((y) => y.partial) && x.trades.some((y) => !y.partial));
+    close(x.trades.reduce((p, y) => p + y.pnl, 0), x.metrics.finalEquity - 10_000, 1e-5);
+  }
+});
+
+test('분할 익절: 검사·설명·AI 글', () => {
+  const base = strategyTemplates().find((t) => t.exit.takeProfitRR)!;
+  const errs = (partial: Strategy['exit']['partial'], exit: Partial<Strategy['exit']> = {}) =>
+    validateStrategy({ ...base, exit: { rule: newGroup('OR', []), stopLossPct: 2, takeProfitRR: 3, partial, ...exit } }).filter((i) => i.path === 'exit.partial');
+  assert.equal(errs({ rr: 2, sellPct: 50 }).length, 0);
+  for (const bad of [{ rr: 3, sellPct: 50 }, { sellPct: 50 }, { rr: 1, sellPct: 100 }, { rr: 1, sellPct: 0 }, { pct: 6, sellPct: 50 }]) assert.ok(errs(bad).length, JSON.stringify(bad));
+  assert.ok(errs({ rr: 1, sellPct: 50 }, { stopLossPct: undefined, trailingStopPct: 3, takeProfitRR: undefined }).length);
+  const s = { ...base, exit: { ...base.exit, partial: { rr: 1, sellPct: 40, breakeven: true } } };
+  assert.match(JSON.stringify(explainStrategy(s)), /분할 익절: 손절 폭의 1배만큼 오르면 40%만 먼저 팔기/);
+  assert.deepEqual(parseStrategyJson(JSON.stringify(s)).strategy!.exit.partial, s.exit.partial);
+  assert.match(aiStrategyPrompt(''), /"sellPct"/);
 });
 
 for (const [name, fn] of tests) {

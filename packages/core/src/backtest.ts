@@ -1,12 +1,13 @@
 import { IndicatorCache, indicatorWarmupBars } from './indicators';
 import { walkOperand, walkRuleOperands } from './tree';
 import {
+  applyPartial,
   checkRiskExit,
+  closedTrade,
   decideOnClose,
   dirOf,
   entryLevels,
   positionValue,
-  realizedPnl,
   updatePeak,
   type EvalContext,
   type StageEvent,
@@ -53,6 +54,8 @@ export interface TradeMarker {
   price: number;
   kind?: 'entry' | 'exit';
   reason?: ExitReason;
+  /** 분할 익절 (일부만 청산) */
+  partial?: boolean;
 }
 
 /** 단계 블록 진행 표시 (영상의 '노란 캔들 = 지켜볼 자리') */
@@ -222,6 +225,8 @@ function* portfolioSteps(
 
   let cash = config.initialCapital;
   const positions = new Map<string, Position>();
+  /** 분할 익절 뒤 새 손절선이 시작되는 시각 */
+  const levelFrom = new Map<string, number>();
   const pending = new Map<string, { action: 'enter'; stop?: number; take?: number } | { action: 'exit' }>();
   const trades: Trade[] = [];
   const markers: TradeMarker[] = [];
@@ -259,28 +264,31 @@ function* portfolioSteps(
     const price = rawPrice * (1 - d * slip);
     const fee = p.qty * price * config.feeRate;
     cash += positionValue(p, price) - fee;
-    const { pnl, pnlPct } = realizedPnl(p, price, fee);
-    trades.push({
-      symbol,
-      side,
-      entryTime: p.entryTime,
-      entryPrice: p.entryPrice,
-      exitTime: time,
-      exitPrice: price,
-      qty: p.qty,
-      fees: p.entryFee + fee,
-      pnl,
-      pnlPct,
-      barsHeld: p.barsHeld,
-      exitReason: reason,
-    });
+    const trade = closedTrade(p, { price, fee, time }, reason);
+    const { pnl } = trade;
+    trades.push(trade);
     const sm = summary[symbol];
     sm.trades++;
     sm.pnl += pnl;
     if (pnl > 0) sm.wins++;
-    levels.push({ symbol, from: p.entryTime, to: time, stop: p.stopPrice, take: p.takePrice, entry: p.entryPrice });
+    levels.push({ symbol, from: levelFrom.get(symbol) ?? p.entryTime, to: time, stop: p.stopPrice, take: p.takePrice, entry: p.entryPrice });
+    levelFrom.delete(symbol);
     markers.push({ symbol, time, side: side === 'long' ? 'sell' : 'buy', price, kind: 'exit', reason });
     positions.delete(symbol);
+  };
+
+  /** 분할 익절: 일부만 팔고 나머지는 계속 보유 */
+  const sellPart = (symbol: string, time: number, rawPrice: number, portion: number) => {
+    const p = positions.get(symbol)!;
+    const price = rawPrice * (1 - d * slip);
+    const qty = p.qty * portion;
+    const fee = qty * price * config.feeRate;
+    cash += positionValue({ ...p, qty }, price) - fee;
+    positions.set(symbol, applyPartial(strategy, p, { price, qty, fee, time }));
+    // 손절선이 여기서 바뀌므로 차트의 선도 나눠 그림
+    levels.push({ symbol, from: levelFrom.get(symbol) ?? p.entryTime, to: time, stop: p.stopPrice, take: p.takePrice, entry: p.entryPrice });
+    levelFrom.set(symbol, time);
+    markers.push({ symbol, time, side: side === 'long' ? 'sell' : 'buy', price, kind: 'exit', reason: 'takeProfit', partial: true });
   };
 
   // 모든 종목의 봉 시각을 합친 타임라인
@@ -329,10 +337,17 @@ function* portfolioSteps(
 
     // 2) 봉 내부 리스크 청산
     for (const s of now) {
-      const p = positions.get(s);
+      let p = positions.get(s);
       if (!p) continue;
       const c = data[s][idx[s]];
-      const hit = checkRiskExit(strategy, p, c);
+      let hit = checkRiskExit(strategy, p, c);
+      if (hit?.portion) {
+        sellPart(s, t, hit.price, hit.portion);
+        p = positions.get(s)!;
+        // 나눠 판 뒤 같은 봉의 나머지: 분할 익절가에서 종가까지는 반드시 지나갔으므로 종가 쪽으로 새 손절에 닿았으면 손절,
+        // 아니고 최종 목표까지 갔으면 익절. (봉 안의 순서를 알 수 없는 저가는 새 손절에 쓰지 않음)
+        hit = checkRiskExit(strategy, p, side === 'long' ? { open: hit.price, high: c.high, low: c.close } : { open: hit.price, high: c.close, low: c.low });
+      }
       if (hit) closePosition(s, t, hit.price, hit.reason);
       else {
         updatePeak(p, c);

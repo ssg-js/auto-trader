@@ -39,7 +39,8 @@ export interface LiveOps {
   /** 주문 번호로 체결 결과 조회. 없거나 체결이 0 이면 null */
   lookup(symbol: string, id: string): Promise<Fill | null>;
   /** 진입 전에 손절 주문을 걸 수 있는 종목·금액인지 확인. 안 되면 이유 */
-  guardProblem(symbol: string, quote: number, price: number, stop: number | undefined, take: number | undefined): Promise<string | null>;
+  /** share: 산 수량 중 이 비율만 남아도 손절을 걸 수 있어야 함 (분할 익절) */
+  guardProblem(symbol: string, quote: number, price: number, stop: number | undefined, take: number | undefined, share?: number): Promise<string | null>;
   placeGuard(symbol: string, qty: number, g: Guard): Promise<void>;
   guardState(symbol: string, g: Guard): Promise<GuardState>;
   /** 취소하고 최종 상태를 돌려줌 (취소 직전에 체결됐으면 filled) */

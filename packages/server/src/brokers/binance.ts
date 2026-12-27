@@ -118,14 +118,14 @@ export class BinanceBroker implements Broker, LiveOps {
     return o && +o.executedQty > 0 ? this.fillOf(symbol, o) : null;
   }
 
-  async guardProblem(symbol: string, quote: number, price: number, stop: number | undefined, take: number | undefined) {
+  async guardProblem(symbol: string, quote: number, price: number, stop: number | undefined, take: number | undefined, share = 1) {
     const rules = await getSymbolRules(symbol, this.client.net);
     if (stop === undefined) return '손절가가 없습니다';
     if (!rules.orderTypes.includes('STOP_LOSS') || (take !== undefined && (!rules.ocoAllowed || !rules.orderTypes.includes('TAKE_PROFIT'))))
       return '거래소가 이 종목의 손절 예약 주문을 지원하지 않습니다';
     const spend = Math.min(quote, config.live.maxOrderQuote);
-    const atStop = roundStep((spend / price) * 0.998, rules.stepSize) * stop; // 수수료·단위 맞춤으로 줄어드는 만큼 여유
-    if (atStop < rules.minNotional * 1.02) return `금액이 작아 손절 주문을 걸 수 없습니다 (손절가 기준 ${atStop.toFixed(2)} < 최소 ${rules.minNotional} USDT)`;
+    const atStop = roundStep((spend / price) * 0.998 * share, rules.stepSize) * stop; // 수수료·단위 맞춤으로 줄어드는 만큼 여유
+    if (atStop < rules.minNotional * 1.02) return `${share < 1 ? '분할 익절로 나누면 ' : ''}금액이 작아 손절 주문을 걸 수 없습니다 (손절가 기준 ${atStop.toFixed(2)} < 최소 ${rules.minNotional} USDT)`;
     return null;
   }
 

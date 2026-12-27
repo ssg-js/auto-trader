@@ -45,6 +45,7 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
 - AI로 전략 만들기(`/strategies/ai`): AI 에 직접 연결하지 않고, 보낼 글을 복사해 주고 답변(JSON)을 붙여넣게 한다. 글(`aiStrategyPrompt`)과 읽기·검사(`parseStrategyJson`)는 `core/src/ai.ts`. 전략 형식(블록·값·청산 필드)을 바꾸면 이 파일의 설명과 읽기도 같이 고친다(지표 목록은 자동). 편집 화면의 JSON 칸도 같은 `parseStrategyJson` 을 쓴다.
 - 준비 구간: 백테스트는 기간 시작 전 과거 봉을 `warmupBars(strategy)` 만큼 더 받아 지표·단계 상태만 진행(`tradeFrom`), 봇도 그만큼 받아 둔다. 일 단위 지표(당일 등락률·상대 거래량)는 하루 = UTC 0시(한국 9시) 기준.
 - 체결 모델: 봉 마감에 판단 → 다음 봉 시가 체결(미래 참조 없음). 손절·익절은 봉 내부 고가/저가, 같은 봉에서 둘 다면 손절 우선.
+- 분할 익절(`exit.partial`): 한 번만, 최종 익절보다 가까운 곳에서 일부를 판다. `checkRiskExit` 가 `portion` 을 돌려주면 `applyPartial` 로 포지션을 고치고(본전 손절), 다 정리될 때 `closedTrade` 가 거래 1건으로 합친다 — 백테스트·봇 공용. 실전은 예약 손절 취소 → 일부 매도 → 남은 수량에 손절 다시 걸기, 나눈 조각이 최소 주문 금액에 못 미치면 사지 않는다.
 
 ## 화면 규칙
 

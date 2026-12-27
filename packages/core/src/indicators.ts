@@ -144,6 +144,24 @@ export const INDICATORS: Record<IndicatorType, IndicatorDef> = {
     usesSource: false,
     overlay: false,
   },
+  VWAP: {
+    type: 'VWAP',
+    label: 'VWAP (당일 평균 체결가)',
+    description: '오늘 거래된 가격을 거래량으로 가중한 평균. 매일 UTC 0시(한국 오전 9시)에 새로 시작. 일봉에서는 의미가 없음',
+    params: [],
+    outputs: ['value'],
+    usesSource: false,
+    overlay: true,
+  },
+  TAKER_BUY: {
+    type: 'TAKER_BUY',
+    label: '공격적 매수 비율 %',
+    description: '최근 n봉 거래량 중 시장가로 산 거래량의 비율(0~100). 50보다 크면 사는 쪽이 더 급함',
+    params: [{ key: 'period', label: '기간', default: 1, min: 1, max: 500 }],
+    outputs: ['value'],
+    usesSource: false,
+    overlay: false,
+  },
 };
 
 const DEFAULT_SOURCE: Partial<Record<IndicatorType, PriceField>> = { HIGHEST: 'high', LOWEST: 'low' };
@@ -170,6 +188,8 @@ export function describeIndicator(ref: IndicatorRef): string {
   const def = INDICATORS[ref.type];
   if (ref.type === 'DAY_CHANGE') return '당일등락%';
   if (ref.type === 'RVOL') return `상대거래량(${ref.params.days ?? 10}일)`;
+  if (ref.type === 'VWAP') return 'VWAP';
+  if (ref.type === 'TAKER_BUY') return `공격적매수%(${ref.params.period ?? 1})`;
   const p = def.params.map((d) => ref.params[d.key] ?? d.default).join(',');
   const out = def.outputs.length > 1 ? `.${ref.output ?? def.outputs[0]}` : '';
   return `${ref.type}(${p})${out}`;
@@ -378,6 +398,46 @@ export function relativeVolume(candles: Candle[], days: number): Series {
   return out;
 }
 
+/** 당일 VWAP: 하루(UTC) 누적 (고가+저가+종가)/3 × 거래량 ÷ 누적 거래량. 하루 중간부터 시작한 날은 NaN */
+export function vwap(candles: Candle[]): Series {
+  const out = new Array(candles.length).fill(NaN);
+  let day = NaN;
+  let known = false;
+  let pv = 0;
+  let vol = 0;
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const d = Math.floor(c.openTime / DAY_MS);
+    if (d !== day) {
+      day = d;
+      known = c.openTime === d * DAY_MS;
+      pv = vol = 0;
+    }
+    pv += ((c.high + c.low + c.close) / 3) * c.volume;
+    vol += c.volume;
+    if (known && vol > 0) out[i] = pv / vol;
+  }
+  return out;
+}
+
+/** 공격적 매수 비율 %: 최근 period 봉의 시장가 매수량 합 ÷ 거래량 합. 자료가 없거나 거래가 없으면 NaN */
+export function takerBuyRatio(candles: Candle[], period: number): Series {
+  let buy = 0;
+  let vol = 0;
+  let missing = 0;
+  const add = (c: Candle, sign: 1 | -1) => {
+    const known = Number.isFinite(c.takerBuy);
+    buy += known ? sign * c.takerBuy! : 0;
+    vol += sign * c.volume;
+    missing += known ? 0 : sign;
+  };
+  return candles.map((c, i) => {
+    add(c, 1);
+    if (i >= period) add(candles[i - period], -1);
+    return i >= period - 1 && !missing && vol > 1e-9 ? Math.min(100, Math.max(0, (buy / vol) * 100)) : NaN;
+  });
+}
+
 /** 지표 하나의 모든 출력 시계열 계산 */
 export function computeIndicator(candles: Candle[], ref: IndicatorRef): Record<string, Series> {
   const src = (field: PriceField = 'close') => candles.map((c) => c[field]);
@@ -410,6 +470,10 @@ export function computeIndicator(candles: Candle[], ref: IndicatorRef): Record<s
       return { value: dayChange(candles) };
     case 'RVOL':
       return { value: relativeVolume(candles, p('days')) };
+    case 'VWAP':
+      return { value: vwap(candles) };
+    case 'TAKER_BUY':
+      return { value: takerBuyRatio(candles, p('period')) };
   }
 }
 
@@ -420,7 +484,7 @@ export function computeIndicator(candles: Candle[], ref: IndicatorRef): Record<s
 export function indicatorWarmupBars(ref: IndicatorRef, timeframeMs: number): number {
   const perDay = Math.max(1, Math.round(DAY_MS / timeframeMs));
   if (ref.type === 'RVOL') return ((ref.params.days ?? 10) + 1) * perDay;
-  if (ref.type === 'DAY_CHANGE') return perDay;
+  if (ref.type === 'DAY_CHANGE' || ref.type === 'VWAP') return perDay;
   const nums = Object.values(ref.params).filter((v) => Number.isFinite(v));
   return Math.ceil(Math.max(0, ...nums) * 3);
 }

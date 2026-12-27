@@ -1,7 +1,7 @@
 {
   "name": "auto-trader",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Binance 자동매매 — 블록형 전략 빌더 + 백테스트/모의투자/실전 모드",
   "workspaces": [
     "packages/*"

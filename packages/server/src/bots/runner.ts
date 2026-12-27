@@ -1,5 +1,7 @@
 import {
+  applyPartial,
   checkRiskExit,
+  closedTrade,
   decideOnClose,
   entryLevels,
   IndicatorCache,
@@ -7,7 +9,6 @@ import {
   maxPositionsOf,
   positionValue,
   quoteToSpend,
-  realizedPnl,
   riskLevels,
   TIMEFRAME_MS,
   updatePeak,
@@ -237,7 +238,7 @@ export class BotRunner {
       }
       if (!this.acting.has(sym) && (this.retryAt.get(sym) ?? 0) <= now) {
         const hit = checkRiskExit(this.bot.strategy, pos, { open: price, high: price, low: price });
-        if (hit) return this.exit(sym, price, hit.reason);
+        if (hit) return this.exit(sym, price, hit.reason, hit.portion);
         updatePeak(pos, { high: price, low: price });
       }
     }
@@ -365,7 +366,10 @@ export class BotRunner {
       if (this.broker.live) {
         // 손절을 거래소에 걸 수 없는 종목·금액이면 사지 않음
         const lv = riskLevels(s, this.makePosition(sym, { price, qty: 0, quote: 0, fee: 0, time: 0 }, signalStop, signalTake));
-        const problem = await this.broker.live.guardProblem(sym, spend, price, lv.stop, lv.take);
+        // 분할 익절이 있으면 작은 쪽 조각도 거래소 최소 금액을 넘어야 팔고 손절을 걸 수 있음
+        const sell = (s.exit.partial?.sellPct ?? 0) / 100;
+        const share = sell > 0 && sell < 1 ? Math.min(sell, 1 - sell) : 1;
+        const problem = await this.broker.live.guardProblem(sym, spend, price, lv.stop, lv.take, share);
         if (problem) {
           this.log('warn', `${sym}: 진입 안 함 — ${problem}`);
           return false;
@@ -386,23 +390,30 @@ export class BotRunner {
     }
   }
 
-  async exit(sym: string, price: number, reason: ExitReason) {
+  /** portion 이 있으면 그 비율만 팔고(분할 익절) 나머지는 새 손절을 걸어 계속 보유 */
+  async exit(sym: string, price: number, reason: ExitReason, portion?: number) {
     if (!this.bot.positions[sym] || this.acting.has(sym) || this.bot.pending![sym]) return;
     this.acting.add(sym);
     try {
+      if (portion && !(await this.canSplit(sym, price, portion))) return;
       // 거래소에 걸어 둔 손절부터 취소. 그 사이 체결됐으면 그 결과를 기록하고 또 팔지 않음
       const g = this.bot.guards![sym];
       if (g) {
         const r = await this.broker.live!.releaseGuard(sym, g);
         delete this.bot.guards![sym];
-        if (r.state === 'filled') await this.recordGuardFill(sym, r.fill, r.reason);
-        else this.save();
+        if (r.state === 'filled') {
+          await this.recordGuardFill(sym, r.fill, r.reason);
+          if (portion) return void (await this.placeGuard(sym)); // 거래소가 먼저 팔았으면 분할 익절은 다음 시세에서 다시 판단
+        } else this.save();
       }
       const pos = this.bot.positions[sym];
       if (!pos) return;
-      const id = this.track(sym, { kind: 'close', reason });
-      const fill = await this.broker.close(pos.side ?? 'long', sym, pos.qty, price, pos.entryPrice, id);
-      this.recordExit(sym, fill, reason);
+      const id = this.track(sym, { kind: 'close', reason, ...(portion ? { part: true } : {}) });
+      const fill = await this.broker.close(pos.side ?? 'long', sym, pos.qty * (portion ?? 1), price, pos.entryPrice, id);
+      if (portion) {
+        this.recordPart(sym, fill);
+        await this.placeGuard(sym);
+      } else this.recordExit(sym, fill, reason);
     } catch (err) {
       this.retryAt.set(sym, Date.now() + RETRY_MS);
       this.orderFailed(sym, '청산', err as Error);
@@ -413,6 +424,20 @@ export class BotRunner {
       this.persist();
       this.checkDrained();
     }
+  }
+
+  /** 실전: 나눈 두 조각이 모두 거래소 최소 금액을 넘는지. 안 되면 나누지 않고 최종 목표·손절까지 그대로 들고 간다 */
+  private async canSplit(sym: string, price: number, portion: number): Promise<boolean> {
+    if (!this.broker.live) return true;
+    const pos = this.bot.positions[sym];
+    const { minNotional } = await this.broker.live.holding(sym);
+    const rest = applyPartial(this.bot.strategy, pos, { price, qty: pos.qty * portion, fee: 0, time: 0 });
+    const stop = riskLevels(this.bot.strategy, rest).stop ?? price;
+    if (pos.qty * portion * price >= minNotional * 1.02 && rest.qty * Math.min(stop, price) >= minNotional * 1.02) return true;
+    delete pos.partialPrice;
+    this.log('warn', `${sym}: 나눠 팔기에는 금액이 작아(최소 ${minNotional} USDT) 분할 익절을 건너뜁니다`);
+    this.save();
+    return false;
   }
 
   // ───────── 주문 기록 (서버가 도중에 죽어도 잃지 않게) ─────────
@@ -467,28 +492,29 @@ export class BotRunner {
     );
   }
 
+  /** 분할 익절 체결: 나머지는 계속 보유. 거래 기록은 다 정리했을 때 합쳐서 1건으로 남긴다 */
+  private recordPart(sym: string, fill: Fill) {
+    const next = applyPartial(this.bot.strategy, this.bot.positions[sym], fill);
+    this.bot.positions[sym] = next;
+    delete this.bot.pending![sym];
+    this.save();
+    const pnl = next.partial!.pnl;
+    this.log(
+      'trade',
+      `${sym} 분할 익절 ${fill.qty.toPrecision(6)} @ ${fill.price.toPrecision(6)} → ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} USDT · 남은 수량 ${next.qty.toPrecision(6)}${next.stopPrice ? `, 손절 ${next.stopPrice.toPrecision(6)}` : ''}`,
+    );
+  }
+
   /** partial: 일부만 팔렸으면 나머지를 포지션에 남김 */
   private recordExit(sym: string, fill: Fill, reason: ExitReason, partial = false) {
     const pos = this.bot.positions[sym];
     const side = pos.side ?? 'long';
     const share = partial ? fill.qty / pos.qty : 1;
     const entryFee = pos.entryFee * share;
-    const { pnl, pnlPct } = realizedPnl({ ...pos, side, qty: fill.qty, entryFee }, fill.price, fill.fee);
-    const trade: Trade = {
-      symbol: sym,
-      side,
-      entryTime: pos.entryTime,
-      entryPrice: pos.entryPrice,
-      exitTime: fill.time,
-      exitPrice: fill.price,
-      qty: fill.qty,
-      fees: entryFee + fill.fee,
-      pnl,
-      pnlPct,
-      barsHeld: pos.barsHeld,
-      exitReason: reason,
-    };
-    if (partial) this.bot.positions[sym] = { ...pos, qty: pos.qty - fill.qty, entryFee: pos.entryFee - entryFee };
+    const trade = closedTrade({ ...pos, side, qty: fill.qty, entryFee }, fill, reason);
+    const { pnl } = trade;
+    // 앞서 나눠 판 부분은 이번 기록에 합쳤으므로 나머지에는 남기지 않음
+    if (partial) this.bot.positions[sym] = { ...pos, qty: pos.qty - fill.qty, entryFee: pos.entryFee - entryFee, partial: undefined };
     else delete this.bot.positions[sym];
     delete this.bot.pending![sym];
     this.store.addTrade(this.bot.id, trade);
@@ -606,7 +632,8 @@ export class BotRunner {
       this.recordEntry(sym, fill, p.signalStop, p.signalTake);
     } else {
       this.log('info', `${sym}: 확인 결과 매도가 체결돼 있어 기록합니다`);
-      this.recordExit(sym, fill, p.reason ?? 'manual');
+      if (p.part) this.recordPart(sym, fill);
+      else this.recordExit(sym, fill, p.reason ?? 'manual');
     }
     this.save();
   }
