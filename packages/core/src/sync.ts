@@ -1,8 +1,8 @@
 import type { Strategy } from './types';
 
 /**
- * 기기 간 전략 동기화 (브라우저 모드).
- * 저장소에는 "동기화 코드 → { 전략 목록, 지운 기록 }" 하나만 둔다.
+ * 기기 간 전략 동기화.
+ * 저장소에는 "로그인한 계정 → { 전략 목록, 지운 기록 }" 하나만 둔다.
  * 기기와 저장소의 내용을 합칠 때 이 함수 하나를 서버(Vercel 함수)와 브라우저가 같이 쓴다.
  *
  * 합치는 규칙 (전략 하나 단위)
@@ -61,25 +61,3 @@ export function sameStrategyContent(a: Strategy, b: Strategy): boolean {
   const text = (s: Strategy) => JSON.stringify(canon({ ...s, version: 0, createdAt: 0, updatedAt: 0 }));
   return text(a) === text(b);
 }
-
-// ───────── 동기화 코드 ─────────
-
-/** 헷갈리는 글자(0/O, 1/I) 뺀 32글자 — 256 의 약수라 치우침 없음 */
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const SYNC_CODE_LENGTH = 16;
-
-/** 대문자로, 글자·숫자만 남김 (사용자가 하이픈·공백 섞어 입력해도 같은 코드) */
-export const normalizeSyncCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '');
-
-export const isValidSyncCode = (code: string) => {
-  const c = normalizeSyncCode(code);
-  return c.length === SYNC_CODE_LENGTH && [...c].every((ch) => ALPHABET.includes(ch));
-};
-
-/** 새 동기화 코드 (80비트 무작위) — 보여줄 땐 4글자씩 끊음 */
-export function generateSyncCode(random: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))): string {
-  const bytes = random(SYNC_CODE_LENGTH);
-  return [...bytes].map((b) => ALPHABET[b % ALPHABET.length]).join('');
-}
-
-export const formatSyncCode = (code: string) => normalizeSyncCode(code).replace(/(.{4})(?=.)/g, '$1-');

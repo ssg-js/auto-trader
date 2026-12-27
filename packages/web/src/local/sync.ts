@@ -1,16 +1,24 @@
 import { useEffect, useState } from 'react';
-import { mergeSync, normalizeSyncCode, type Strategy, type SyncData } from '@auto-trader/core';
+import { mergeSync, type Strategy, type SyncData } from '@auto-trader/core';
 
 /**
- * 브라우저 모드의 기기 간 동기화 (클라이언트 쪽).
- * 이 기기의 전략·지운 기록을 /api/sync(Vercel 함수)로 보내고, 저장소와 합친 결과를 받아 덮어쓴다.
+ * 로그인과 기기 간 동기화 (클라이언트 쪽).
+ * Google 로 로그인하면(api/auth/*) 세션은 HttpOnly 쿠키에 있고, 여기엔 계정 id 만 기억한다.
+ * 로그인한 동안 이 기기의 전략·지운 기록을 /api/sync(Vercel 함수)로 보내고, 저장소와 합친 결과를 받아 덮어쓴다.
  * 합치는 규칙은 core/sync.ts 의 mergeSync — 서버와 같은 함수.
  */
 
 const LS_STRATEGIES = 'at.local.strategies';
 const LS_DELETED = 'at.local.deleted';
-const LS_CODE = 'at.sync.code';
+const LS_ACCOUNT = 'at.account';
+/** 이 기기 전략을 마지막으로 맞춘 계정 — 로그아웃해도 남겨 두고, 다른 계정으로 로그인하면 섞기 전에 물어봄 */
+const LS_OWNER = 'at.account.owner';
 const LS_LAST = 'at.sync.last';
+/** 예전 동기화 코드 (로그인으로 바뀜). 있던 기기에 안내만 하고, 로그인하면 지움 */
+const LS_OLD_CODE = 'at.sync.code';
+
+/** 로그인은 Vercel 에 올린 웹에서만 (매매 서버를 같이 띄운 개발 화면에는 함수가 없음) */
+export const loginAvailable = import.meta.env.VITE_STANDALONE === '1';
 
 const SYNC_URL = '/api/sync';
 const TIMEOUT_MS = 8000;
@@ -49,7 +57,8 @@ export const localDb = {
 // ───────── 동기화 상태 ─────────
 
 export interface SyncStatus {
-  state: 'off' | 'syncing' | 'ok' | 'error';
+  /** off: 로그인 안 함 · confirm: 다른 계정으로 로그인해서 합칠지 확인 필요 */
+  state: 'off' | 'confirm' | 'syncing' | 'ok' | 'error';
   /** 마지막 성공 시각 */
   at?: number;
   message?: string;
@@ -74,29 +83,80 @@ export function useSyncStatus() {
   return s;
 }
 
-export const syncCode = {
-  get: () => {
-    try {
-      return localStorage.getItem(LS_CODE) ?? '';
-    } catch {
-      return '';
-    }
-  },
-  set: (code: string) => {
-    localStorage.setItem(LS_CODE, normalizeSyncCode(code));
-    setStatus({ state: 'ok', at: lastAt() });
-  },
-  clear: () => {
-    localStorage.removeItem(LS_CODE);
-    localStorage.removeItem(LS_LAST);
-    setStatus({ state: 'off' });
-  },
+const ls = (key: string) => {
+  try {
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
 };
+const lastAt = () => Number(ls(LS_LAST)) || undefined;
 
-const lastAt = () => Number(localStorage.getItem(LS_LAST)) || undefined;
-if (syncCode.get()) status = { state: 'ok', at: lastAt() };
+export const account = {
+  id: () => ls(LS_ACCOUNT),
+  hadOldCode: () => !!ls(LS_OLD_CODE),
+};
+if (account.id()) status = { state: 'ok', at: lastAt() };
 
-export const syncEnabled = () => !!syncCode.get();
+export const syncEnabled = () => loginAvailable && !!account.id();
+
+/** 다른 계정으로 로그인했고 이 기기에 전략이 있어서 확인을 기다리는 계정 id */
+let pending = '';
+
+function signIn(id: string) {
+  pending = '';
+  if (ls(LS_OWNER) !== id) localStorage.removeItem(LS_LAST);
+  localStorage.setItem(LS_ACCOUNT, id);
+  localStorage.setItem(LS_OWNER, id);
+  localStorage.removeItem(LS_OLD_CODE);
+  setStatus({ state: 'ok', at: lastAt() });
+}
+function signedOut(message?: string) {
+  pending = '';
+  localStorage.removeItem(LS_ACCOUNT);
+  setStatus({ state: 'off', message });
+}
+
+let checking: Promise<void> | null = null;
+/** 로그인 상태 확인 (앱을 열 때 한 번). 새로 로그인했으면 바로 동기화 */
+export function checkLogin(): Promise<void> {
+  if (!loginAvailable) return Promise.resolve();
+  checking ??= (async () => {
+    const res = await fetch('/api/auth/me', { cache: 'no-store' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+    const id: string | null = body.account ?? null;
+    if (!id) return account.id() ? signedOut('로그인이 만료됐습니다. 다시 로그인하세요.') : undefined;
+    if (id === account.id()) return;
+    const owner = ls(LS_OWNER);
+    if (owner && owner !== id && Object.keys(localDb.all()).length) {
+      localStorage.removeItem(LS_ACCOUNT);
+      pending = id;
+      setStatus({ state: 'confirm' });
+      return;
+    }
+    signIn(id);
+    await syncNow();
+  })().finally(() => {
+    checking = null;
+  });
+  return checking;
+}
+
+/** 다른 계정의 전략이 있는 기기에서 "합치기"를 고름 */
+export async function mergeIntoAccount() {
+  if (!pending) return;
+  signIn(pending);
+  await syncNow();
+}
+
+export const startLogin = () => window.location.assign('/api/auth/login');
+
+export async function logout() {
+  const res = await fetch('/api/auth/logout', { method: 'POST' });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+  signedOut();
+}
 
 // 다른 기기에서 바뀐 내용이 들어왔을 때 (목록 화면 새로고침용)
 const changeListeners = new Set<() => void>();
@@ -115,8 +175,8 @@ let inFlight: Promise<void> | null = null;
 let again = false;
 
 async function runOnce() {
-  const code = syncCode.get();
-  if (!code) return;
+  const id = account.id();
+  if (!id) return;
   setStatus({ ...status, state: 'syncing' });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
@@ -124,18 +184,20 @@ async function runOnce() {
     const res = await fetch(SYNC_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, ...localDb.snapshot() }),
+      body: JSON.stringify({ account: id, ...localDb.snapshot() }),
       signal: ctrl.signal,
     });
     const body = await res.json().catch(() => ({}));
+    if (account.id() !== id) return; // 그 사이 로그아웃하거나 계정이 바뀜
+    if (res.status === 401) return signedOut('로그인이 만료됐습니다. 다시 로그인하세요.');
     if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-    if (syncCode.get() !== code) return; // 그 사이 코드가 바뀜
     const before = JSON.stringify(localDb.snapshot());
     localDb.apply(body as SyncData);
     localStorage.setItem(LS_LAST, String(Date.now()));
     setStatus({ state: 'ok', at: Date.now() });
     if (JSON.stringify(localDb.snapshot()) !== before) changeListeners.forEach((fn) => fn());
   } catch (e) {
+    if (account.id() !== id) return;
     const msg = (e as Error).name === 'AbortError' ? '응답이 없습니다 (인터넷 연결 확인)' : (e as Error).message;
     setStatus({ state: 'error', at: status.at, message: msg });
     throw new Error(msg);
@@ -170,3 +232,5 @@ if (typeof document !== 'undefined') {
     if (document.visibilityState === 'visible') syncQuietly();
   });
 }
+
+checkLogin().catch(() => {}); // 오프라인이면 기억해 둔 계정으로 계속
