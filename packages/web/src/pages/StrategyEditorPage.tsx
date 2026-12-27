@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   explainStrategy,
   ind,
@@ -8,6 +8,7 @@ import {
   ruleRoots,
   newStrategy,
   operandText,
+  parseStrategyJson,
   sequencesOf,
   TIMEFRAMES,
   uid,
@@ -685,25 +686,32 @@ function SummaryCard({ s }: { s: Strategy }) {
 
 function JsonEditor({ value, onChange }: { value: Strategy; onChange: (s: Strategy) => void }) {
   const [text, setText] = useState(() => JSON.stringify(value, null, 2));
-  const [err, setErr] = useState<string>();
+  const [err, setErr] = useState<string[]>([]);
   return (
     <section className="card">
-      <p className="muted small">전략은 순수 JSON 입니다. 복사해서 공유하거나 붙여넣어 가져올 수 있어요.</p>
+      <p className="muted small">
+        전략은 순수 JSON 입니다. 복사해서 공유하거나 붙여넣어 가져올 수 있어요. 매매법을 글로 적어 만들려면 <Link to="/strategies/ai">AI로 만들기</Link>를 쓰세요.
+      </p>
       <textarea
         className="json"
         value={text}
         spellCheck={false}
         onChange={(e) => {
           setText(e.target.value);
-          try {
-            onChange({ ...JSON.parse(e.target.value), id: value.id });
-            setErr(undefined);
-          } catch (x) {
-            setErr((x as Error).message);
-          }
+          // 형식이 틀리면 화면(블록)에는 반영하지 않고 어디가 틀렸는지만 알림
+          const { strategy, errors } = parseStrategyJson(e.target.value);
+          setErr(errors);
+          if (strategy) onChange({ ...strategy, id: value.id, version: value.version, createdAt: value.createdAt, updatedAt: value.updatedAt });
         }}
       />
-      {err && <div className="alert error small">{err}</div>}
+      {err.length > 0 && (
+        <div className="alert error small">
+          <b>아직 반영되지 않았습니다. 지금 저장하면 고치기 전 내용이 저장됩니다.</b>
+          {err.slice(0, 8).map((e) => (
+            <div key={e}>• {e}</div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

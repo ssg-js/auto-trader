@@ -42,6 +42,7 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
   - 저장소에는 계정 id(sha256(Google 사용자 번호)) → 전략, sha256(세션 토큰) → 계정 id 만 둔다. 이메일·Google 토큰·매매 서버 주소·APP_TOKEN 은 저장하지 않는다(계정이 뚫려도 봇은 못 건드리게). 세션은 HttpOnly 쿠키.
   - 환경변수(Vercel, Secret): `KV_REST_API_URL`/`KV_REST_API_TOKEN`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`(Production 만). 로그인 주소는 `PUBLIC_ORIGIN`(기본: 운영 주소) 고정 — 주소를 바꾸면 Google 콘솔의 리디렉션 URI 도 같이. `api/` 는 ES 모듈(`api/package.json` type=module)이라 `.js` 확장자로 import 해야 Vercel 에서 실행됨. PR 미리보기 주소에서는 로그인이 안 된다.
 - 전략은 순수 JSON (`core/src/types.ts` 의 `Strategy`). 블록 종류: group(AND/OR/NOT) · condition · pattern(캔들) · sequence(단계). 새 지표는 `core/src/indicators.ts` 에 정의 + 계산만 추가하면 UI 에 자동 반영.
+- AI로 전략 만들기(`/strategies/ai`): AI 에 직접 연결하지 않고, 보낼 글을 복사해 주고 답변(JSON)을 붙여넣게 한다. 글(`aiStrategyPrompt`)과 읽기·검사(`parseStrategyJson`)는 `core/src/ai.ts`. 전략 형식(블록·값·청산 필드)을 바꾸면 이 파일의 설명과 읽기도 같이 고친다(지표 목록은 자동). 편집 화면의 JSON 칸도 같은 `parseStrategyJson` 을 쓴다.
 - 준비 구간: 백테스트는 기간 시작 전 과거 봉을 `warmupBars(strategy)` 만큼 더 받아 지표·단계 상태만 진행(`tradeFrom`), 봇도 그만큼 받아 둔다. 일 단위 지표(당일 등락률·상대 거래량)는 하루 = UTC 0시(한국 9시) 기준.
 - 체결 모델: 봉 마감에 판단 → 다음 봉 시가 체결(미래 참조 없음). 손절·익절은 봉 내부 고가/저가, 같은 봉에서 둘 다면 손절 우선.
 

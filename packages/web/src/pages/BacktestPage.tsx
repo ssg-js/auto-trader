@@ -118,9 +118,17 @@ export function BacktestPage() {
     let progress: BacktestProgress | undefined;
     let shown = false;
     const startedAt = Date.now();
+    let painted: BacktestProgress | undefined;
+    let paintTimer: ReturnType<typeof setInterval> | undefined;
+    const paint = () => {
+      painted = progress;
+      setOverlay({ stage: 'running', progress, startedAt });
+    };
     const showTimer = setTimeout(() => {
       shown = true;
-      setOverlay({ stage: 'running', progress, startedAt });
+      paint();
+      // 진행률은 일정한 간격으로만 화면에 반영 — 너무 자주 바꾸면 막대 움직임이 계속 처음부터 다시 시작돼 멈춰 보임
+      paintTimer = setInterval(() => job.current === ac && painted !== progress && paint(), 200);
     }, OVERLAY_DELAY_MS);
     try {
       const r = await api.backtest(
@@ -135,11 +143,11 @@ export function BacktestPage() {
           signal: ac.signal,
           onProgress: (p) => {
             progress = p;
-            if (shown && job.current === ac) setOverlay({ stage: 'running', progress: p, startedAt });
           },
         },
       );
       clearTimeout(showTimer);
+      clearInterval(paintTimer);
       if (job.current !== ac) return; // 취소된 실행
       // 로딩 창이 떠 있었으면: 막대를 끝까지 채우고 → 창이 사라진 뒤에 결과를 보여줌
       if (shown) {
@@ -155,6 +163,7 @@ export function BacktestPage() {
       if (job.current === ac && !ac.signal.aborted) setErr((e as Error).message);
     } finally {
       clearTimeout(showTimer);
+      clearInterval(paintTimer);
       if (job.current === ac) {
         job.current = null;
         setOverlay(null);

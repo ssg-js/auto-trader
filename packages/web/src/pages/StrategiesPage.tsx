@@ -36,9 +36,14 @@ export function StrategiesPage() {
           <p className="muted">블록을 조립해 매수·매도 조건을 만들고, 백테스트 → 모의투자 → 실전 순서로 검증하세요.</p>
           <SyncBadge />
         </div>
-        <Link to="/strategies/new" className="btn primary">
-          + 새 전략
-        </Link>
+        <div className="new-actions">
+          <Link to="/strategies/ai" className="btn">
+            AI로 만들기
+          </Link>
+          <Link to="/strategies/new" className="btn primary">
+            + 새 전략
+          </Link>
+        </div>
       </header>
 
       <LoginInvite />
@@ -102,7 +107,7 @@ export function StrategiesPage() {
         ))}
       </div>
 
-      {data.length === 0 && <div className="empty">아직 전략이 없습니다. 아래 템플릿으로 시작해 보세요.</div>}
+      {data.length === 0 && <div className="empty">아직 전략이 없습니다. 아래 템플릿으로 시작하거나, 매매법을 글로 적어 AI로 만들어 보세요.</div>}
 
       {meta && (
         <section className="section">
