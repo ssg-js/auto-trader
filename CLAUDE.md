@@ -34,8 +34,9 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
   - 브라우저 모드: `VITE_STANDALONE=1` 빌드 + 설정에 서버 주소 없음. 전략은 localStorage, 백테스트는 브라우저에서 core 로 실행 (`web/src/local/backend.ts`). 봇은 안 됨(안내 화면).
   - 백테스트 실행 흐름(종목 고르기→캔들→계산)은 `core` 의 `runBacktestJob`, 전략 저장 전 처리는 `prepareStrategySave`(두 모드 공용).
   - 진행률: 계산은 `runPortfolioBacktestSliced` 로 나눠 돌려 화면이 멈추지 않음(결과는 `runPortfolioBacktest` 와 같음).
-  - 기기 간 동기화: 설정에서 16자리 동기화 코드를 켜면 저장·삭제·목록 열기·앱 복귀 때 `/api/sync`(저장소 루트 `api/sync.ts`, Vercel 함수 + Upstash Redis)와 맞춘다. 합치는 규칙은 `core/src/sync.ts` 의 `mergeSync` 하나(전략 단위로 나중 저장 우선, 지운 기록 포함) — 함수와 브라우저가 같이 씀. 화면은 `web/src/local/sync.ts`, `components/SyncCard.tsx`.
-  - 저장소 열쇠는 sha256(코드)라 코드 원문은 저장하지 않음. 저장소 환경변수: `KV_REST_API_URL`/`KV_REST_API_TOKEN` (또는 `UPSTASH_REDIS_REST_*`). 없으면 함수가 503 + 안내. `api/` 는 ES 모듈(`api/package.json` type=module)이라 core 를 `.js` 확장자로 import 해야 Vercel 에서 실행됨.
+  - 로그인·기기 간 동기화: Google 로그인(OIDC, `openid` 만 요청)하면 저장·삭제·목록 열기·앱 복귀 때 `/api/sync` 와 맞춘다. 함수는 저장소 루트 `api/`(Vercel 함수 + Upstash Redis): `auth/login·callback·me·logout`, `sync`, 공용 `_lib.ts`·`_google.ts`. 합치는 규칙은 `core/src/sync.ts` 의 `mergeSync` 하나(전략 단위로 나중 저장 우선, 지운 기록 포함) — 함수와 브라우저가 같이 씀. 화면은 `web/src/local/sync.ts`, `components/AccountCard.tsx`.
+  - 저장소에는 계정 id(sha256(Google 사용자 번호)) → 전략, sha256(세션 토큰) → 계정 id 만 둔다. 이메일·Google 토큰·매매 서버 주소·APP_TOKEN 은 저장하지 않는다(계정이 뚫려도 봇은 못 건드리게). 세션은 HttpOnly 쿠키.
+  - 환경변수(Vercel, Secret): `KV_REST_API_URL`/`KV_REST_API_TOKEN`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`(Production 만). 로그인 주소는 `PUBLIC_ORIGIN`(기본: 운영 주소) 고정 — 주소를 바꾸면 Google 콘솔의 리디렉션 URI 도 같이. `api/` 는 ES 모듈(`api/package.json` type=module)이라 `.js` 확장자로 import 해야 Vercel 에서 실행됨. PR 미리보기 주소에서는 로그인이 안 된다.
 - 전략은 순수 JSON (`core/src/types.ts` 의 `Strategy`). 블록 종류: group(AND/OR/NOT) · condition · pattern(캔들) · sequence(단계). 새 지표는 `core/src/indicators.ts` 에 정의 + 계산만 추가하면 UI 에 자동 반영.
 - 준비 구간: 백테스트는 기간 시작 전 과거 봉을 `warmupBars(strategy)` 만큼 더 받아 지표·단계 상태만 진행(`tradeFrom`), 봇도 그만큼 받아 둔다. 일 단위 지표(당일 등락률·상대 거래량)는 하루 = UTC 0시(한국 9시) 기준.
 - 체결 모델: 봉 마감에 판단 → 다음 봉 시가 체결(미래 참조 없음). 손절·익절은 봉 내부 고가/저가, 같은 봉에서 둘 다면 손절 우선.

@@ -1788,7 +1788,7 @@ label.inline input {
   }
 }
 
-/* 기기 간 동기화 상태 */
+/* 로그인·동기화 상태 */
 .sync-badge {
   display: inline-block;
   margin-top: 6px;
@@ -1810,16 +1810,22 @@ label.inline input {
   font: inherit;
   font-size: 12px;
 }
-.sync-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 18px;
-  letter-spacing: 1px;
-  padding: 10px 12px;
+.sync-badge.link {
+  cursor: pointer;
+}
+.google-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid #747775;
   border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
-  user-select: all;
-  word-break: break-all;
+  background: #fff;
+  color: #1f1f1f;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 .sync-row {
   display: flex;
@@ -1828,13 +1834,6 @@ label.inline input {
   align-items: center;
   margin-top: 10px;
 }
-.sync-row input {
-  flex: 1;
-  min-width: 200px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  text-transform: uppercase;
-}
-
 /* ───────── 백테스트 로딩 창 (0.5초 넘게 걸리면 표시) ───────── */
 .alert.info {
   background: rgba(122, 162, 255, 0.08);

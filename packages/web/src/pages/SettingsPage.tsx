@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { Strategy } from '@auto-trader/core';
 import { api, connection } from '../api';
 import { Help } from '../components/Help';
-import { SyncCard } from '../components/SyncCard';
+import { AccountCard } from '../components/AccountCard';
 import { useMeta } from '../hooks';
 
 const standaloneBuild = import.meta.env.VITE_STANDALONE === '1';
@@ -68,6 +68,8 @@ export function SettingsPage() {
         <h1>설정</h1>
       </header>
 
+      {standaloneBuild && <AccountCard />}
+
       {standaloneBuild && (
         <section className="card">
           <h3>
@@ -88,12 +90,10 @@ export function SettingsPage() {
         </section>
       )}
 
-      {standaloneBuild && <SyncCard />}
-
       <section className="card">
         <h3>전략 백업</h3>
         <p className="muted small">
-          전략은 이 기기에 저장됩니다 (동기화를 켜면 다른 기기와도 맞춰짐). 파일로 받아 두면 언제든 되돌릴 수 있습니다.
+          전략은 이 기기에 저장됩니다 (로그인하면 다른 기기와도 맞춰짐). 파일로 받아 두면 언제든 되돌릴 수 있습니다.
         </p>
         <div className="row-end">
           {backupMsg && <span className="small muted">{backupMsg}</span>}

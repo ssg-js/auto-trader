@@ -37,10 +37,6 @@ import {
   validateStrategy,
   mergeSync,
   sameStrategyContent,
-  generateSyncCode,
-  isValidSyncCode,
-  normalizeSyncCode,
-  formatSyncCode,
   type Candle,
   type Strategy,
 } from '../src/index';
@@ -596,18 +592,6 @@ test('서버에 올린 전략과 기기 전략 비교: 저장 정보·키 순서
   assert.equal(sameStrategyContent(a, Object.fromEntries(Object.entries(uploaded).reverse()) as unknown as Strategy), true);
   assert.equal(sameStrategyContent(a, { ...uploaded, exit: { ...uploaded.exit, stopLossPct: 7.5 } }), false);
   assert.equal(sameStrategyContent(a, { ...uploaded, name: 'B' }), false);
-});
-
-test('기기 간 동기화: 코드 형식', () => {
-  const code = generateSyncCode();
-  assert.equal(code.length, 16);
-  assert.ok(isValidSyncCode(code));
-  assert.ok(isValidSyncCode(formatSyncCode(code).toLowerCase())); // 하이픈·소문자도 같은 코드
-  assert.equal(normalizeSyncCode(formatSyncCode(code)), code);
-  assert.equal(formatSyncCode('ABCDEFGHJKLMNPQR'), 'ABCD-EFGH-JKLM-NPQR');
-  assert.equal(isValidSyncCode('ABCD-EFGH-JKLM-NPQ0'), false); // 0 은 쓰지 않는 글자
-  assert.equal(isValidSyncCode('ABCD'), false);
-  assert.notEqual(generateSyncCode(), generateSyncCode());
 });
 
 test('백테스트 실행: 진행률 알림, 취소하면 남은 시세 요청을 멈춤', async () => {
