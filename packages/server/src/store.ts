@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EquityPoint, EvalTrace, Position, SequenceStates, Strategy, Trade } from '@auto-trader/core';
+import type { EquityPoint, EvalTrace, ExitReason, Position, SequenceStates, Strategy, Trade } from '@auto-trader/core';
+import type { Guard } from './brokers/types';
 import { config } from './config';
 
 /**
@@ -10,6 +11,16 @@ import { config } from './config';
 
 export type BotMode = 'paper' | 'live';
 export type BotStatus = 'stopped' | 'running' | 'error';
+
+/** 거래소에 보냈지만 아직 결과를 기록하지 못한 주문. 보내기 전에 저장해 두고, 서버가 죽었다 켜지면 이 번호로 조회한다 */
+export interface PendingOrder {
+  kind: 'open' | 'close';
+  id: string;
+  at: number;
+  signalStop?: number;
+  signalTake?: number;
+  reason?: ExitReason;
+}
 
 export interface Bot {
   id: string;
@@ -36,6 +47,12 @@ export interface Bot {
   stoppedAt?: number;
   lastError?: string;
   lastCandleTime?: number;
+  /** 새 진입은 멈추고 보유 종목만 정리하는 중 (다 정리되면 스스로 중지) */
+  draining?: boolean;
+  /** 실전: 종목별로 거래소에 걸어 둔 손절·익절 */
+  guards?: Record<string, Guard>;
+  /** 실전: 결과 확인을 기다리는 주문 */
+  pending?: Record<string, PendingOrder>;
   /** 종목별 단계 블록 진행 상태 */
   seqState?: Record<string, SequenceStates>;
 }

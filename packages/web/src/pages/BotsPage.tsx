@@ -5,6 +5,7 @@ import { api, connection, type Bot, type BotMode } from '../api';
 import { BotStrategyPicker } from '../components/BotStrategyPicker';
 import { Help } from '../components/Help';
 import { NumInput } from '../components/NumInput';
+import { StopBotDialog } from '../components/StopBotDialog';
 import { fmt, useAsync, useMeta, useServerEvents } from '../hooks';
 
 export function BotsPage() {
@@ -18,6 +19,7 @@ export function BotsPage() {
   const [capital, setCapital] = useState(10_000);
   const [confirmText, setConfirmText] = useState('');
   const [err, setErr] = useState<string>();
+  const [stopping, setStopping] = useState(false);
 
   useServerEvents((e) => {
     if (e.type === 'bot') setBots((prev) => prev?.map((b) => (b.id === e.bot.id ? e.bot : b)));
@@ -64,6 +66,7 @@ export function BotsPage() {
 
   const liveOk = meta?.live.enabled;
   const running = bots?.filter((b) => b.status === 'running') ?? [];
+  const held = running.reduce((n, b) => n + Object.keys(b.positions ?? {}).length, 0);
 
   return (
     <div className="page">
@@ -76,7 +79,8 @@ export function BotsPage() {
           <button
             className="btn danger"
             onClick={async () => {
-              if (confirm(`실행 중인 봇 ${running.length}개를 모두 중지할까요? (열린 포지션은 유지됩니다)`)) {
+              if (held > 0) return setStopping(true);
+              if (confirm(`실행 중인 봇 ${running.length}개를 모두 중지할까요?`)) {
                 await api.stopAll();
                 reload();
               }
@@ -158,6 +162,21 @@ export function BotsPage() {
         ))}
         {bots?.length === 0 && <div className="empty">아직 봇이 없습니다</div>}
       </div>
+
+      {stopping && (
+        <StopBotDialog
+          count={held}
+          live={running.some((b) => b.mode === 'live' && Object.keys(b.positions ?? {}).length > 0)}
+          onClose={() => setStopping(false)}
+          onStop={async (mode) => {
+            try {
+              await api.stopAll(mode);
+            } finally {
+              await reload();
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -179,7 +198,7 @@ function BotRow({ bot }: { bot: Bot }) {
           {bot.name} <span className={`mode-pill ${bot.mode}`}>{bot.mode === 'live' ? 'LIVE' : 'PAPER'}</span>
         </div>
         <div className="muted small">
-          {multi ? describeUniverse(bot.strategy) : bot.strategy.symbol} · {bot.strategy.timeframe} · {bot.strategy.side === 'short' ? '숏' : '롱'} · {bot.status === 'running' ? '실행 중' : bot.status === 'error' ? `오류: ${bot.lastError}` : '중지됨'}
+          {multi ? describeUniverse(bot.strategy) : bot.strategy.symbol} · {bot.strategy.timeframe} · {bot.strategy.side === 'short' ? '숏' : '롱'} · {bot.status === 'running' ? (bot.draining ? '새 진입 멈춤 · 정리 중' : '실행 중') : bot.status === 'error' ? `오류: ${bot.lastError}` : '중지됨'}
         </div>
       </div>
       <div className="bot-stats">

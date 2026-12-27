@@ -418,6 +418,18 @@ export function checkRiskExit(
   return null;
 }
 
+/** 지금 기준 손절가·목표가 (checkRiskExit 와 같은 기준). 거래소에 미리 걸어 둘 주문 가격 */
+export function riskLevels(strategy: Strategy, pos: Position): { stop?: number; stopReason?: ExitReason; take?: number } {
+  const d = dirOf(pos.side);
+  const { stopLossPct, takeProfitPct, trailingStopPct } = strategy.exit;
+  const fixed = pos.stopPrice ?? (stopLossPct && stopLossPct > 0 ? pos.entryPrice * (1 - (d * stopLossPct) / 100) : undefined);
+  const trail = trailingStopPct && trailingStopPct > 0 ? pos.peakPrice * (1 - (d * trailingStopPct) / 100) : undefined;
+  const take = pos.takePrice ?? (takeProfitPct && takeProfitPct > 0 ? pos.entryPrice * (1 + (d * takeProfitPct) / 100) : undefined);
+  // 둘 다 있으면 먼저 걸리는 쪽
+  if (trail !== undefined && (fixed === undefined || d * (trail - fixed) > 0)) return { stop: trail, stopReason: 'trailingStop', take };
+  return { stop: fixed, stopReason: fixed === undefined ? undefined : 'stopLoss', take };
+}
+
 /** 포지션 평가금액 (롱: 수량×가격, 숏: 증거금 + 미실현손익) */
 export function positionValue(pos: Position, price: number): number {
   return pos.qty * pos.entryPrice + dirOf(pos.side) * pos.qty * (price - pos.entryPrice);

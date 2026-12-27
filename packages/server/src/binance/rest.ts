@@ -12,6 +12,15 @@ export class BinanceError extends Error {
   ) {
     super(message);
   }
+
+  /** 주문이 들어갔는지 알 수 없는 오류 (응답을 못 받음, 서버 오류, 시간 초과) — 다시 보내지 말고 조회해야 함 */
+  get uncertain() {
+    return this.status === undefined || this.status >= 500 || this.code === -1006 || this.code === -1007;
+  }
+  /** 그런 주문이 없음 */
+  get notFound() {
+    return this.code === -2013;
+  }
 }
 
 async function request<T>(net: Net, path: string, init?: RequestInit, attempt = 0): Promise<T> {
@@ -28,8 +37,14 @@ async function request<T>(net: Net, path: string, init?: RequestInit, attempt = 
     await new Promise((r) => setTimeout(r, wait));
     return request<T>(net, path, init, attempt + 1);
   }
-  const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  let body: any = null;
+  try {
+    const text = await res.text();
+    body = text ? JSON.parse(text) : null;
+  } catch (err) {
+    // 응답이 중간에 끊기거나 JSON 이 아님 → 정상 코드여도 결과를 알 수 없음
+    throw new BinanceError(`Binance(${net}) 응답을 읽지 못함: ${(err as Error).message}`, res.ok ? undefined : res.status);
+  }
   if (!res.ok) throw new BinanceError(body?.msg ?? `HTTP ${res.status}`, res.status, body?.code);
   return body as T;
 }
@@ -69,8 +84,11 @@ export interface SymbolRules {
   baseAsset: string;
   quoteAsset: string;
   stepSize: number;
+  tickSize: number;
   minQty: number;
   minNotional: number;
+  orderTypes: string[];
+  ocoAllowed: boolean;
 }
 
 const rulesCache = new Map<string, SymbolRules>();
@@ -88,8 +106,11 @@ export async function getSymbolRules(symbol: string, net: Net): Promise<SymbolRu
     baseAsset: s.baseAsset,
     quoteAsset: s.quoteAsset,
     stepSize: +(f('LOT_SIZE').stepSize ?? 0.00000001),
+    tickSize: +(f('PRICE_FILTER').tickSize ?? 0.00000001),
     minQty: +(f('LOT_SIZE').minQty ?? 0),
     minNotional: +(f('NOTIONAL').minNotional ?? f('MIN_NOTIONAL').minNotional ?? 0),
+    orderTypes: s.orderTypes ?? [],
+    ocoAllowed: !!s.ocoAllowed,
   };
   rulesCache.set(key, rules);
   return rules;
@@ -99,6 +120,11 @@ export function roundStep(qty: number, step: number): number {
   const decimals = Math.max(0, Math.round(-Math.log10(step)));
   const units = Math.floor(qty / step + 1e-9); // 항상 내림 — 보유량 초과 주문 방지
   return units > 0 ? +(units * step).toFixed(decimals) : 0;
+}
+
+/** 주문에 넣을 숫자 — 단위에 맞춰 내리고 1e-7 같은 표기를 피함 */
+export function stepText(n: number, step: number): string {
+  return roundStep(n, step).toFixed(Math.max(0, Math.round(-Math.log10(step))));
 }
 
 // ───────────────────────── 서명 API (실전 주문) ─────────────────────────
@@ -127,7 +153,7 @@ export class SignedClient {
       Object.entries({ ...params, recvWindow: 5000, timestamp: Date.now() + this.timeOffset }).map(([k, v]) => [k, String(v)]),
     );
     q.set('signature', createHmac('sha256', this.apiSecret).update(q.toString()).digest('hex'));
-    return request<T>(this.net, `${path}?${q}`, { method, headers: { 'X-MBX-APIKEY': this.apiKey } });
+    return request<T>(this.net, `${path}?${q}`, { method, headers: { 'X-MBX-APIKEY': this.apiKey }, signal: AbortSignal.timeout(10_000) });
   }
 
   async balances(): Promise<Record<string, { free: number; locked: number }>> {
@@ -137,15 +163,52 @@ export class SignedClient {
     return Object.fromEntries(acc.balances.map((b) => [b.asset, { free: +b.free, locked: +b.locked }]));
   }
 
-  marketOrder(symbol: string, side: 'BUY' | 'SELL', amount: { quoteOrderQty?: string; quantity?: string }) {
+  marketOrder(symbol: string, side: 'BUY' | 'SELL', amount: { quoteOrderQty?: string; quantity?: string }, clientOrderId: string) {
     return this.signed<MarketOrderResponse>('POST', '/api/v3/order', {
       symbol,
       side,
       type: 'MARKET',
       newOrderRespType: 'FULL',
+      newClientOrderId: clientOrderId,
       ...(amount.quoteOrderQty ? { quoteOrderQty: amount.quoteOrderQty } : {}),
       ...(amount.quantity ? { quantity: amount.quantity } : {}),
     });
+  }
+
+  /** 가격이 닿으면 시장가로 파는 손절 주문. take 가 있으면 익절과 묶어 하나가 체결되면 다른 하나는 취소(OCO) */
+  placeStop(symbol: string, quantity: string, stop: { id: string; price: string }, take?: { id: string; price: string }) {
+    if (!take)
+      return this.signed('POST', '/api/v3/order', { symbol, side: 'SELL', type: 'STOP_LOSS', quantity, stopPrice: stop.price, newClientOrderId: stop.id });
+    return this.signed('POST', '/api/v3/orderList/oco', {
+      symbol,
+      side: 'SELL',
+      quantity,
+      aboveType: 'TAKE_PROFIT', // 지정가로 걸면 일부만 체결됐을 때 손절이 먼저 사라질 수 있어 시장가로
+      aboveStopPrice: take.price,
+      aboveClientOrderId: take.id,
+      belowType: 'STOP_LOSS',
+      belowStopPrice: stop.price,
+      belowClientOrderId: stop.id,
+    });
+  }
+
+  /** 없는 주문이면 null */
+  async order(symbol: string, clientOrderId: string): Promise<OrderInfo | null> {
+    try {
+      return await this.signed<OrderInfo>('GET', '/api/v3/order', { symbol, origClientOrderId: clientOrderId });
+    } catch (err) {
+      if (err instanceof BinanceError && err.notFound) return null;
+      throw err;
+    }
+  }
+
+  /** 묶음(OCO) 중 하나를 취소하면 거래소가 묶음 전체를 취소함 */
+  cancel(symbol: string, clientOrderId: string) {
+    return this.signed('DELETE', '/api/v3/order', { symbol, origClientOrderId: clientOrderId });
+  }
+
+  async fillsOf(symbol: string, orderId: number) {
+    return this.signed<MarketOrderResponse['fills']>('GET', '/api/v3/myTrades', { symbol, orderId });
   }
 }
 
@@ -156,4 +219,13 @@ export interface MarketOrderResponse {
   cummulativeQuoteQty: string;
   transactTime: number;
   fills: { price: string; qty: string; commission: string; commissionAsset: string }[];
+}
+
+export interface OrderInfo {
+  orderId: number;
+  /** NEW · PENDING_NEW · PARTIALLY_FILLED · FILLED · CANCELED · EXPIRED · REJECTED … */
+  status: string;
+  executedQty: string;
+  cummulativeQuoteQty: string;
+  updateTime: number;
 }

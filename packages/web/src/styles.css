@@ -924,12 +924,13 @@ textarea.json {
 }
 .two-col {
   display: grid;
-  grid-template-columns: 1.3fr 1fr;
+  /* 최소 0 — 없으면 넓은 표가 칸을 늘려 화면이 옆으로 넘침 */
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 16px;
 }
 @media (max-width: 960px) {
   .two-col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .logs {
@@ -2121,4 +2122,48 @@ label.inline input {
 .switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* ───────── 봇 중지: 보유 종목 처리 고르기 ───────── */
+.stop-options {
+  display: grid;
+  gap: 8px;
+}
+.stop-option {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.stop-option input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+}
+.stop-option b,
+.stop-option .small {
+  display: block;
+}
+.stop-option.on {
+  border-color: var(--accent);
+  background: rgba(122, 162, 255, 0.08);
+}
+.stop-option.warn.on {
+  border-color: rgba(245, 185, 66, 0.6);
+  background: rgba(245, 185, 66, 0.08);
+}
+.stop-options ~ .alert {
+  margin-top: 10px;
+}
+.stop-actions {
+  margin-top: 14px;
+}
+.guard-tag {
+  display: block;
+  font-size: 11px;
 }
