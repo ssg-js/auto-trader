@@ -4,10 +4,10 @@ import type { BacktestProgress } from '@auto-trader/core';
 /** 로딩 창 단계: running(진행 중) → done(막대 100%까지 채움) → closing(사라지는 모션). 취소하면 cancelled(막대는 그대로 두고 사라짐) */
 export type OverlayStage = 'running' | 'done' | 'closing' | 'cancelled';
 
-/** 진행률 % (모르면 undefined → 왔다 갔다 하는 막대) */
-export function progressPct(p: BacktestProgress | undefined, stage: OverlayStage): number | undefined {
+/** 진행률 %. 첫 소식이 오기 전에도 0부터 시작 — 왔다 갔다 하는 막대를 쓰면 꽉 찼다가 처음부터 다시 차는 것처럼 보임 */
+export function progressPct(p: BacktestProgress | undefined, stage: OverlayStage): number {
   if (stage === 'done' || stage === 'closing') return 100;
-  if (!p) return undefined;
+  if (!p) return 0;
   if (p.phase === 'symbols') return 3;
   if (p.phase === 'compute') return 80 + 18 * (p.ratio ?? 0);
   return 5 + 75 * (p.ratio ?? (p.total ? p.done / p.total : 0));
@@ -56,13 +56,13 @@ export function LoadingOverlay({
           <span className="muted small mono">{secs}초</span>
         </div>
         <div
-          className={`progress ${pct === undefined ? 'indeterminate' : ''}`}
+          className="progress"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={pct === undefined ? undefined : Math.round(pct)}
+          aria-valuenow={Math.round(pct)}
         >
-          <div className="progress-fill" style={pct === undefined ? undefined : { width: `${pct}%` }} />
+          <div className="progress-fill" style={{ width: `${pct}%` }} />
         </div>
         <p className="muted small">5분봉이거나 종목이 많으면 시세를 받는 데 시간이 걸립니다.</p>
         <button className="btn" onClick={onCancel} disabled={stage !== 'running'}>

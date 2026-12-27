@@ -9,6 +9,7 @@ import { BacktestPage } from './pages/BacktestPage';
 import { BotDetailPage } from './pages/BotDetailPage';
 import { BotsPage } from './pages/BotsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { AiStrategyPage } from './pages/AiStrategyPage';
 import { StrategiesPage } from './pages/StrategiesPage';
 import { StrategyEditorPage } from './pages/StrategyEditorPage';
 
@@ -71,6 +72,7 @@ export function App() {
             <Routes>
               <Route path="/" element={<Navigate to="/strategies" replace />} />
               <Route path="/strategies" element={<StrategiesPage />} />
+              <Route path="/strategies/ai" element={<AiStrategyPage />} />
               <Route path="/strategies/:id" element={<StrategyEditorPage />} />
               <Route path="/backtest" element={<BacktestPage />} />
               <Route path="/bots" element={<BotsPage />} />

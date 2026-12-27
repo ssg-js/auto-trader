@@ -10,3 +10,4 @@ export * from './explain';
 export * from './tree';
 export * from './market';
 export * from './sync';
+export * from './ai';

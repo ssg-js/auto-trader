@@ -1916,20 +1916,6 @@ label.inline input {
   background: linear-gradient(90deg, var(--accent), var(--paper));
   transition: width 300ms ease-out;
 }
-/* 진행률을 모를 때 (첫 응답 전, 예전 서버): 막대가 왔다 갔다 */
-.progress.indeterminate .progress-fill {
-  position: absolute;
-  width: 35%;
-  animation: progress-slide 1.2s ease-in-out infinite;
-}
-@keyframes progress-slide {
-  0% {
-    left: -35%;
-  }
-  100% {
-    left: 100%;
-  }
-}
 @keyframes loading-in {
   from {
     opacity: 0;
@@ -1943,11 +1929,6 @@ label.inline input {
 @keyframes loading-card-out {
   to {
     transform: translateY(6px) scale(0.98);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .progress.indeterminate .progress-fill {
-    animation-duration: 3s;
   }
 }
 
@@ -2166,4 +2147,40 @@ label.inline input {
 .guard-tag {
   display: block;
   font-size: 11px;
+}
+
+/* ───────── AI로 전략 만들기 ───────── */
+.ai-page .card {
+  display: grid;
+  gap: 10px;
+}
+.ai-page .card h3,
+.ai-page .card > p {
+  margin: 0;
+}
+.ai-text {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.6;
+}
+.ai-text.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.alert .ai-actions {
+  margin-top: 8px;
+}
+.ai-name {
+  margin: 6px 0 0;
+  font-size: 16px;
+}
+.new-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

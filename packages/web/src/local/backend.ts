@@ -82,7 +82,8 @@ export const local = {
     return Object.values(readAll()).sort((a, b) => b.updatedAt - a.updatedAt);
   },
   strategy: async (id: string) => {
-    if (syncEnabled()) await syncBeforeRead();
+    // 이 기기에 있으면 바로 씀 (동기화를 기다리느라 백테스트가 몇 초 늦게 시작하지 않게). 없을 때만 다른 기기 것을 받아 봄
+    if (syncEnabled() && !readAll()[id]) await syncBeforeRead();
     const s = readAll()[id];
     if (!s) throw new Error('not found');
     return s;

@@ -116,6 +116,7 @@ export function strategyTemplates(): Strategy[] {
       exit: { rule: newGroup('OR', [newCondition(price('close'), '>', ind('BB', { period: 20, stdDev: 2 }, 'middle'))]), stopLossPct: 2.5 },
     }),
     ...rossCameronRsiTemplates(),
+    rossCameronSurgeTemplate(),
   ];
 }
 
@@ -154,6 +155,24 @@ const GUIDE_SHORT = `쌍바닥 전략을 위아래로 뒤집은 것입니다. RS
  */
 export function rossCameronRsiTemplates(): Strategy[] {
   return [rossCameron('long'), rossCameron('short')];
+}
+
+/** 쌍바닥 롱을 '오늘 급등한 종목'에서만: 당일 10% 이상 상승 + 거래량 평소의 5배 이상 (5분봉, 거래대금 상위 150종목) */
+export function rossCameronSurgeTemplate(): Strategy {
+  const base = rossCameron('long');
+  return {
+    ...base,
+    name: 'RSI 쌍바닥 (로스 카메론) · 롱 · 급등 종목만',
+    description: '당일 10% 이상 오르고 거래량이 평소의 5배 이상인 종목에서만, 5분봉 RSI 쌍바닥 후 상승 장악형에 진입. 손절 두 번째 바닥, 목표 3R',
+    guide: `오늘 크게 오르면서 거래가 몰린 종목만 골라, 잠깐 눌렸다가 다시 오르는 자리를 노립니다. 종목은 봉마다 다시 확인하므로 그날 조건에 맞는 종목만 진입 후보가 됩니다. 조건이 까다로워 신호가 드뭅니다.\n\n${base.guide}`,
+    timeframe: '5m',
+    universe: { mode: 'all', quote: 'USDT', minQuoteVolume24h: 1_000_000, maxSymbols: 150 },
+    maxPositions: 3,
+    screen: newGroup('AND', [
+      { ...newCondition(ind('DAY_CHANGE'), '>=', val(10)), label: '당일 10% 이상 상승' },
+      { ...newCondition(ind('RVOL', { days: 10 }), '>=', val(5)), label: '거래량 평소의 5배 이상' },
+    ]),
+  };
 }
 
 function rossCameron(side: 'long' | 'short'): Strategy {

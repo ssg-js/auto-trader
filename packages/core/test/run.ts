@@ -40,6 +40,9 @@ import {
   summarizeBySymbol,
   riskLevels,
   checkRiskExit,
+  aiStrategyPrompt,
+  parseStrategyJson,
+  INDICATORS,
   sameStrategyContent,
   type Candle,
   type Strategy,
@@ -373,7 +376,7 @@ test('종목 조건: 통과한 종목·시점에만 진입, 진입 조건 안의
   const filter = () => [newCondition(ind('DAY_CHANGE'), '>=', val(0.3)), newCondition(ind('RVOL', { days: 3 }), '>=', val(0.9))];
   let kept = 0;
   let all = 0;
-  for (const base of strategyTemplates()) {
+  for (const base of strategyTemplates().filter((t) => !t.screen)) {
     const cs = syntheticCandles(5000, base.timeframe, 7);
     // 예전 방식: 진입 조건 그룹 안에 필터를 같이 넣음 / 새 방식: 종목 조건으로 분리
     const inEntry = { ...base, entry: { ...base.entry, rule: newGroup('AND', [...base.entry.rule.children, ...filter()]) } };
@@ -725,6 +728,52 @@ test('거래소에 걸 손절·목표가: 실제 청산 판단(checkRiskExit)과
           assert.equal(at(lv.take / away), null);
         }
       }
+});
+
+test('AI 로 전략 만들기: 보낼 글에 모든 지표가 있고, 글 속 예시와 모든 템플릿을 그대로 읽어 들인다', () => {
+  const prompt = aiStrategyPrompt('EMA 골든크로스에 산다');
+  for (const k of Object.keys(INDICATORS)) assert.ok(prompt.includes(`- ${k}:`), k);
+  assert.ok(prompt.trimEnd().endsWith('EMA 골든크로스에 산다'));
+  const example = prompt.slice(prompt.indexOf('# 예시'));
+  const p = parseStrategyJson(example);
+  assert.deepEqual(p.errors, []);
+  const candles = syntheticCandles(1500, '1h', 3);
+  for (const t of strategyTemplates()) {
+    const r = parseStrategyJson(`설명입니다.\n\`\`\`json\n${JSON.stringify(t, null, 2)}\n\`\`\`\n끝`);
+    assert.deepEqual(r.errors, [], t.name);
+    assert.deepEqual(JSON.parse(JSON.stringify(r.strategy)), JSON.parse(JSON.stringify(t)), t.name);
+    const one = { ...r.strategy!, universe: undefined };
+    assert.deepEqual(runBacktest(one, candles).trades, runBacktest({ ...t, universe: undefined }, candles).trades);
+  }
+});
+
+test('AI 답변이 엉성해도: 빠진 칸은 채우고, 틀린 곳은 어디인지 알려 준다', () => {
+  const ok = parseStrategyJson('{"name":"x","symbol":"btc/usdt","entry":{"rule":{"type":"condition","left":{"kind":"indicator","indicator":{"type":"RSI"}},"comparator":"<","right":30}},"exit":{"stopLossPct":"3"}}');
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.strategy!.symbol, 'BTCUSDT');
+  assert.equal(ok.strategy!.exit.stopLossPct, 3);
+  assert.equal(ok.strategy!.entry.rule.children.length, 1);
+  const rule = (c: unknown) => JSON.stringify({ entry: { rule: { type: 'group', op: 'AND', children: [c] } }, exit: { stopLossPct: 3 } });
+  const cond = (left: unknown, comparator = '<') => rule({ type: 'condition', left, comparator, right: 30 });
+  for (const [input, want] of [
+    ['안녕하세요', /JSON 이 없습니다/],
+    ['```json\n{"name": "잘린', /읽을 수 없습니다/],
+    ['[]', /없습니다|객체여야/],
+    ['{}', /진입 조건이 최소 1개/],
+    [cond({ kind: 'indicator', indicator: { type: 'VWAP' } }), /모르는 지표 "VWAP"/],
+    [cond({ kind: 'indicator', indicator: { type: 'constructor' } }), /모르는 지표/],
+    [cond({ kind: 'indicator', indicator: { type: 'RSI', params: { length: 9 } } }), /없는 설정 "length"/],
+    [cond({ kind: 'price', field: 'close', offset: -1 }), /0 이상의 정수/],
+    [cond({ kind: 'price', field: 'close' }, '=='), /쓸 수 없습니다/],
+    [cond(undefined), /entry\.rule\.children\[0\]\.left/],
+    [cond({ kind: 'var', varId: 'none' }), /지워진 변수/],
+    [rule({ type: 'loop' }), /모르는 블록 종류 "loop"/],
+    [rule(null), /블록이 아닙니다/],
+  ] as const) {
+    const r = parseStrategyJson(input);
+    assert.equal(r.strategy, undefined, input);
+    assert.match(r.errors.join('\n'), want);
+  }
 });
 
 test('봇 성적: 거래를 종목별로 합치고, 지표는 백테스트와 같은 식', () => {
