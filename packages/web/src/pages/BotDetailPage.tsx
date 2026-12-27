@@ -4,6 +4,7 @@ import { computeMetrics, describeUniverse, dirOf, hasScreen, isMultiSymbol, maxP
 import { api } from '../api';
 import { EquityChart, overlayIndicators, paneIndicators, PriceChart } from '../components/Charts';
 import { BotMetrics, BotSymbolTable, TradesTable } from '../components/Results';
+import { StopBotDialog } from '../components/StopBotDialog';
 import { RuleBuilder } from '../components/RuleBuilder';
 import { Help, StrategyHelp } from '../components/Help';
 import { OperandScopeProvider } from '../components/OperandEditor';
@@ -16,6 +17,7 @@ export function BotDetailPage() {
   const [candles, setCandles] = useState<Candle[]>([]);
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<string>();
+  const [stopping, setStopping] = useState(false);
 
   const bot = data?.bot;
   const positions = bot?.positions ?? {};
@@ -122,12 +124,26 @@ export function BotDetailPage() {
             {bot.lastCandleTime ? ` · 마지막 평가 ${fmt.time(bot.lastCandleTime)}` : ''}
           </p>
           {bot.lastError && <div className="alert error small">{bot.lastError}</div>}
+          {bot.draining && <div className="alert info small">새 진입을 멈췄습니다. 보유 종목이 손절·목표가에 닿아 모두 정리되면 봇이 스스로 멈춥니다.</div>}
+          {bot.status !== 'running' && posList.length > 0 && (
+            <div className="alert warn small">
+              봇이 멈춰 있어 보유 {posList.length}종목을 지켜보지 않고 있습니다.{' '}
+              {bot.mode === 'live' ? '거래소에 걸어 둔 손절 주문만 동작합니다.' : '손절·목표가가 동작하지 않습니다.'} 다시 시작하면 이어서 지켜봅니다.
+            </div>
+          )}
         </div>
         <div className="head-actions">
           {bot.status === 'running' ? (
-            <button className="btn" disabled={busy} onClick={() => act(() => api.stopBot(bot.id))}>
-              ■ 중지
-            </button>
+            <>
+              {bot.draining && (
+                <button className="btn" disabled={busy} onClick={() => act(() => api.startBot(bot.id))}>
+                  ▶ 새 진입 다시 켜기
+                </button>
+              )}
+              <button className="btn" disabled={busy} onClick={() => (posList.length ? setStopping(true) : act(() => api.stopBot(bot.id)))}>
+                ■ 중지
+              </button>
+            </>
           ) : (
             <button className="btn primary" disabled={busy} onClick={() => act(() => api.startBot(bot.id))}>
               ▶ 시작
@@ -143,8 +159,12 @@ export function BotDetailPage() {
             disabled={busy || bot.status === 'running'}
             onClick={async () => {
               if (confirm('봇과 기록을 삭제할까요?')) {
-                await api.deleteBot(bot.id);
-                nav('/bots');
+                try {
+                  await api.deleteBot(bot.id);
+                  nav('/bots');
+                } catch (e) {
+                  alert((e as Error).message);
+                }
               }
             }}
           >
@@ -181,7 +201,9 @@ export function BotDetailPage() {
 
       <div className="two-col">
         <section className="card">
-          <h3>보유 포지션</h3>
+          <h3>
+            보유 포지션 <Help topic="stopBot" />
+          </h3>
           {posList.length === 0 ? (
             <div className="empty">보유 중인 종목이 없습니다</div>
           ) : (
@@ -211,6 +233,9 @@ export function BotDetailPage() {
                         <td className={`r mono ${pct !== undefined ? (pct >= 0 ? 'up' : 'down') : ''}`}>{fmt.pct(pct)}</td>
                         <td className="r mono small">
                           {p.stopPrice !== undefined ? fmt.num(p.stopPrice, 4) : '—'} / {p.takePrice !== undefined ? fmt.num(p.takePrice, 4) : '—'}
+                          {bot.mode === 'live' && (
+                            <span className={`guard-tag ${bot.guards?.[p.symbol]?.placed ? 'up' : 'down'}`}>{bot.guards?.[p.symbol]?.placed ? '거래소에 걸림 ✓' : '거래소에 없음'}</span>
+                          )}
                         </td>
                         <td className="r">
                           {bot.status === 'running' && (
@@ -345,6 +370,22 @@ export function BotDetailPage() {
         <h3>거래 내역</h3>
         <TradesTable trades={data.trades} showSymbol={multi} />
       </section>
+
+      {stopping && (
+        <StopBotDialog
+          count={posList.length}
+          live={bot.mode === 'live'}
+          draining={bot.draining}
+          onClose={() => setStopping(false)}
+          onStop={async (mode) => {
+            try {
+              await api.stopBot(bot.id, mode);
+            } finally {
+              await reload();
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

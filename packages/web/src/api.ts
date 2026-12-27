@@ -70,6 +70,8 @@ async function req<T>(method: string, path: string, body?: unknown, signal?: Abo
 }
 
 export type BotMode = 'paper' | 'live';
+/** 보유 종목이 있는 봇을 중지하는 방법: 새 진입만 멈춤 · 모두 팔고 중지 · 그대로 두고 중지 */
+export type StopMode = 'finish' | 'close' | 'keep';
 export interface Bot {
   id: string;
   name: string;
@@ -86,6 +88,10 @@ export interface Bot {
   startedAt?: number;
   lastError?: string;
   lastCandleTime?: number;
+  /** 새 진입은 멈추고 보유 종목만 정리하는 중 */
+  draining?: boolean;
+  /** 실전: 거래소에 걸어 둔 손절·익절 주문 */
+  guards?: Record<string, { stop: number; take?: number; placed: boolean }>;
 }
 export interface BotLog {
   time: number;
@@ -139,8 +145,8 @@ export const api = {
   createBot: (body: { strategyId: string; mode: BotMode; name?: string; paper?: { initialCapital?: number }; confirm?: string }) =>
     B() ? noBots() : req<Bot>('POST', '/bots', body),
   startBot: (id: string) => (B() ? noBots() : req<Bot>('POST', `/bots/${id}/start`)),
-  stopBot: (id: string) => (B() ? noBots() : req<Bot>('POST', `/bots/${id}/stop`)),
+  stopBot: (id: string, mode: StopMode = 'keep') => (B() ? noBots() : req<Bot>('POST', `/bots/${id}/stop`, { mode })),
   closePosition: (id: string, symbol?: string) => (B() ? noBots() : req<Bot>('POST', `/bots/${id}/close-position`, symbol ? { symbol } : {})),
-  stopAll: () => (B() ? noBots() : req('POST', '/bots/stop-all')),
+  stopAll: (mode: StopMode = 'keep') => (B() ? noBots() : req('POST', '/bots/stop-all', { mode })),
   deleteBot: (id: string) => (B() ? noBots() : req('DELETE', `/bots/${id}`)),
 };

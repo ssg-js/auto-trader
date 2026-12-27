@@ -38,6 +38,8 @@ import {
   mergeSync,
   computeMetrics,
   summarizeBySymbol,
+  riskLevels,
+  checkRiskExit,
   sameStrategyContent,
   type Candle,
   type Strategy,
@@ -698,6 +700,31 @@ test('백테스트 나눠 계산: 결과가 같고, 계산 중 진행률·다른
     /멈춤/,
   );
   assert.equal(slices, 2);
+});
+
+test('거래소에 걸 손절·목표가: 실제 청산 판단(checkRiskExit)과 같은 가격', () => {
+  const exits: Partial<Strategy['exit']>[] = [
+    { stopLossPct: 5 },
+    { stopLossPct: 5, takeProfitPct: 10 },
+    { trailingStopPct: 4 },
+    { stopLossPct: 5, trailingStopPct: 4, takeProfitPct: 30 },
+    { stopLossPct: 2, trailingStopPct: 8 },
+  ];
+  for (const side of ['long', 'short'] as const)
+    for (const exit of exits)
+      for (const stopPrice of [undefined, side === 'long' ? 97 : 103]) {
+        const s = newStrategy({ side, exit: { rule: newGroup('OR', []), ...exit } });
+        const pos = { symbol: 'A', side, qty: 1, entryPrice: 100, entryTime: 0, barsHeld: 0, peakPrice: side === 'long' ? 106 : 94, entryFee: 0, stopPrice };
+        const lv = riskLevels(s, pos);
+        const at = (p: number) => checkRiskExit(s, pos, { open: p, high: p, low: p });
+        const away = side === 'long' ? 1.0001 : 0.9999;
+        assert.equal(at(lv.stop!)?.reason, lv.stopReason);
+        assert.equal(at(lv.stop! * away), null);
+        if (lv.take !== undefined) {
+          assert.equal(at(lv.take)?.reason, 'takeProfit');
+          assert.equal(at(lv.take / away), null);
+        }
+      }
 });
 
 test('봇 성적: 거래를 종목별로 합치고, 지표는 백테스트와 같은 식', () => {

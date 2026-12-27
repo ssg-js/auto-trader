@@ -56,6 +56,12 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
 
 `LIVE_TRADING_ENABLED=false` 기본, `BINANCE_TESTNET=true` 기본, `MAX_ORDER_QUOTE` 주문 상한, 실전은 손절 필수 + 확인 문구, 봇은 생성 시점 전략 스냅샷으로 동작, 실전 숏은 미지원(현물 계정).
 
+- **손절은 거래소에도 건다.** 실전 매수 직후 손절(·익절 OCO)을 Binance 에 걸어 서버가 꺼져도 손절된다(`Guard`, `runner.ts` 의 `placeGuard`). 걸 수 없는 종목·금액이면 사지 않는다. 20초마다(`tend`) 체결·취소를 확인하고 빠졌으면 다시 건다. 가격은 core 의 `riskLevels` (= `checkRiskExit` 와 같은 기준).
+- **주문은 두 번 보내지 않는다.** 보내기 전에 주문 번호를 디스크에 남기고(`bot.pending`), 응답이 끊기면 다시 보내지 말고 같은 번호로 조회한다. 결과를 모르는 동안 그 종목은 새 주문 금지. (Binance 는 체결이 끝난 주문 번호를 다시 받아 주므로 번호만으로는 중복이 안 막힌다)
+- **다시 켜면 거래소와 맞춘다** (`reconcile`): 결과 모르는 주문, 꺼진 동안 체결된 손절, 실제 잔고.
+- **보유 종목이 있는 봇 중지**는 `finish`(새 진입만 멈춤) · `close`(모두 팔고 중지, 못 팔면 중지 안 함) · `keep`(그대로). 코인을 들고 있는 실전 봇은 삭제 거부.
+- 이 부분을 고치면 `packages/server/test/`(가짜 거래소로 사고 상황 재현) 를 통과해야 한다. 테스트는 실제 네트워크로 주문하지 않는다.
+
 ## 배포
 
 - 웹: Vercel (저장소 루트 `vercel.json`, `npm run build:vercel` → `packages/web/dist`). 브라우저 모드로 동작하므로 서버 없이 백테스트까지 됨.
@@ -71,7 +77,7 @@ packages/web     React(Vite) 화면, Capacitor 로 iOS/Android 앱
 ```bash
 npm install
 npm run dev          # 서버 :8787 + 웹 :5173
-npm test             # core 테스트
+npm test             # core + 서버(가짜 거래소) 테스트
 npm run typecheck
 npm run build:vercel # 브라우저 모드 빌드 (Vercel 과 같은 결과물)
 ```

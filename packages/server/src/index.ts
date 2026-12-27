@@ -13,7 +13,7 @@ import {
 } from '@auto-trader/core';
 import { fetchKlines } from './binance/rest';
 import { resolveUniverse } from './binance/universe';
-import { BotManager, LIVE_CONFIRM_PHRASE, type CreateBotInput } from './bots/manager';
+import { BotManager, LIVE_CONFIRM_PHRASE, type CreateBotInput, type StopMode } from './bots/manager';
 import { config } from './config';
 import { Store } from './store';
 
@@ -129,16 +129,22 @@ app.get('/api/bots', async () => store.listBots());
 app.get('/api/bots/:id', async (req, reply) => botView((req.params as { id: string }).id) ?? reply.code(404).send({ error: 'not found' }));
 app.post('/api/bots', async (req) => bots.create(req.body as CreateBotInput));
 app.post('/api/bots/:id/start', async (req) => bots.start((req.params as { id: string }).id));
-app.post('/api/bots/:id/stop', async (req) => bots.stop((req.params as { id: string }).id));
+/** 보유 종목 처리 방법. 안 보내면(예전 화면) 그대로 두고 중지 */
+const stopMode = (body: unknown): StopMode => {
+  const mode = (body as { mode?: string } | undefined)?.mode;
+  if (mode !== undefined && mode !== 'finish' && mode !== 'close' && mode !== 'keep') throw new Error('mode 는 finish · close · keep 중 하나여야 합니다');
+  return mode ?? 'keep';
+};
+app.post('/api/bots/:id/stop', async (req) => bots.stop((req.params as { id: string }).id, stopMode(req.body)));
 app.post('/api/bots/:id/close-position', async (req) =>
   bots.closePosition((req.params as { id: string }).id, (req.body as { symbol?: string } | undefined)?.symbol),
 );
-app.post('/api/bots/stop-all', async () => {
-  bots.stopAll();
+app.post('/api/bots/stop-all', async (req) => {
+  await bots.stopAll(stopMode(req.body));
   return { ok: true };
 });
 app.delete('/api/bots/:id', async (req) => {
-  bots.remove((req.params as { id: string }).id);
+  await bots.remove((req.params as { id: string }).id);
   return { ok: true };
 });
 

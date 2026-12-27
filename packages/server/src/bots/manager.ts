@@ -9,6 +9,8 @@ import { BotRunner, BotStoppedError, type RunnerEvent } from './runner';
 
 export const LIVE_CONFIRM_PHRASE = '실제 자금으로 매매합니다';
 
+const RESUME_RETRY_MS = 30_000;
+
 export interface CreateBotInput {
   name?: string;
   strategyId: string;
@@ -17,6 +19,14 @@ export interface CreateBotInput {
   /** 실전 모드는 확인 문구를 정확히 입력해야 생성 가능 */
   confirm?: string;
 }
+
+/**
+ * 보유 종목이 있는 봇을 중지하는 방법
+ *  - finish: 새 진입만 멈추고 손절·목표가까지 지켜본 뒤 스스로 중지
+ *  - close: 모두 시장가로 청산하고 중지 (하나라도 못 팔면 중지하지 않음)
+ *  - keep: 그대로 두고 중지
+ */
+export type StopMode = 'finish' | 'close' | 'keep';
 
 export class BotManager extends EventEmitter {
   private runners = new Map<string, BotRunner>();
@@ -74,13 +84,19 @@ export class BotManager extends EventEmitter {
   async start(id: string) {
     const bot = this.store.getBot(id);
     if (!bot) throw new Error('봇을 찾을 수 없습니다');
-    if (this.runners.has(id)) return bot;
+    const active = this.runners.get(id);
+    if (active) {
+      if (bot.draining) active.setDraining(false); // 정리 중에 다시 시작 = 새 진입 재개
+      return bot;
+    }
     if (bot.mode === 'live' && !config.live.enabled) throw new Error('서버에서 실전 매매가 비활성화되어 있습니다');
     const broker = bot.mode === 'paper' ? new PaperBroker(bot.paper!) : new BinanceBroker();
     const net = this.netFor(bot.mode);
     const runner = new BotRunner(bot, this.store, this.streams[net], broker, net, (e) => this.forward(e), () => {
       const held = [...this.runners.values()].reduce((a, r) => a + r.heldCandles, 0);
       return config.maxTotalCandles - held;
+    }, () => {
+      if (this.runners.get(id) === runner) this.finalize(id, '보유 종목을 모두 정리함');
     });
     this.runners.set(id, runner);
     try {
@@ -97,24 +113,54 @@ export class BotManager extends EventEmitter {
     return bot;
   }
 
-  stop(id: string) {
+  async stop(id: string, mode: StopMode = 'keep') {
     const r = this.runners.get(id);
-    r?.stop();
+    if (r && mode === 'finish' && r.holding) {
+      r.setDraining(true);
+      return this.store.getBot(id);
+    }
+    if (r) {
+      await r.halt();
+      if (mode === 'close') {
+        await r.closeAll();
+        if (r.holding) {
+          r.unhalt();
+          r.setDraining(true);
+          const left = Object.keys(this.store.getBot(id)?.positions ?? {}).join(', ');
+          throw new Error(`청산하지 못한 종목이 있어 봇을 멈추지 않았습니다 (${left || '주문 결과 확인 중'}). 새 진입은 멈췄고, 손절·목표가는 계속 지켜봅니다. 로그를 확인하세요`);
+        }
+      }
+    }
+    if (this.runners.get(id) === r) this.finalize(id);
+    return this.store.getBot(id);
+  }
+
+  private finalize(id: string, reason?: string) {
+    this.runners.get(id)?.stop(reason);
     this.runners.delete(id);
     const bot = this.store.getBot(id);
-    if (bot && bot.status !== 'error') {
-      bot.status = 'stopped';
-      this.store.putBot(bot);
-    }
-    return bot;
+    if (!bot) return;
+    bot.draining = undefined;
+    if (bot.status !== 'error') bot.status = 'stopped';
+    this.store.putBot(bot);
+    this.forward({ type: 'bot', bot });
   }
 
-  stopAll() {
-    for (const id of [...this.runners.keys()]) this.stop(id);
+  async stopAll(mode: StopMode = 'keep') {
+    const results = await Promise.allSettled([...this.runners.keys()].map((id) => this.stop(id, mode)));
+    const failed = results.filter((r) => r.status === 'rejected');
+    if (failed.length) throw new Error((failed[0] as PromiseRejectedResult).reason.message);
   }
 
-  remove(id: string) {
-    this.stop(id);
+  async remove(id: string) {
+    const holds = () => {
+      const bot = this.store.getBot(id);
+      return bot?.mode === 'live' && Object.keys({ ...bot.positions, ...bot.pending }).length > 0;
+    };
+    const refuse = () => new Error('실제 코인을 들고 있는 봇은 삭제할 수 없습니다. 봇을 시작한 뒤 전체 청산을 먼저 하세요 (기록이 사라지면 봇이 산 코인을 알 수 없습니다)');
+    if (holds()) throw refuse();
+    await this.stop(id);
+    if (holds()) throw refuse(); // 멈추는 동안 매수가 끝났을 수 있음
     this.store.deleteBot(id);
   }
 
@@ -131,12 +177,23 @@ export class BotManager extends EventEmitter {
     return this.runners.has(id);
   }
 
-  /** 서버 재시작 시 실행 중이던 봇 복구 */
+  /** 서버 재시작 시 실행 중이던 봇 복구. 실패하면(거래소 연결 등) 30초마다 다시 — 보유 종목을 방치하지 않게 */
   async resume() {
     for (const bot of this.store.listBots()) {
-      if (bot.status !== 'running') continue;
       // 상태는 running 그대로 둠: 복구 도중 서버가 다시 꺼져도 다음에 또 이어서 시작
-      await this.start(bot.id).catch((err) => console.error(`[resume] ${bot.id}: ${err.message}`));
+      if (bot.status === 'running') await this.resumeOne(bot.id);
+    }
+  }
+
+  private async resumeOne(id: string, attempt = 1): Promise<void> {
+    try {
+      await this.start(id);
+    } catch (err) {
+      console.error(`[resume] ${id} (${attempt}번째): ${(err as Error).message}`);
+      if (err instanceof BotStoppedError || attempt >= 20) return;
+      setTimeout(() => {
+        if (this.store.getBot(id)?.status === 'error' && !this.runners.has(id)) void this.resumeOne(id, attempt + 1);
+      }, RESUME_RETRY_MS).unref();
     }
   }
 

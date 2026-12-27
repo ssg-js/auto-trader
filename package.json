@@ -1,7 +1,7 @@
 {
   "name": "auto-trader",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Binance 자동매매 — 블록형 전략 빌더 + 백테스트/모의투자/실전 모드",
   "workspaces": [
     "packages/*"
@@ -13,7 +13,7 @@
     "build:web": "npm run build -w @auto-trader/web",
     "build:vercel": "VITE_STANDALONE=1 npm run build -w @auto-trader/web",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p api",
-    "test": "npm run test -w @auto-trader/core"
+    "test": "npm run test -w @auto-trader/core && npm run test -w @auto-trader/server"
   },
   "engines": {
     "node": ">=20"
