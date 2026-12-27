@@ -3,6 +3,7 @@ import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react
 import { api, connection } from './api';
 import { NavIcon } from './components/NavIcon';
 import { Toaster } from './components/Toast';
+import { UpdateNotice } from './components/UpdateNotice';
 import { MetaContext, useAsync } from './hooks';
 import { BacktestPage } from './pages/BacktestPage';
 import { BotDetailPage } from './pages/BotDetailPage';
@@ -78,6 +79,7 @@ export function App() {
             </Routes>
           </main>
           <Toaster />
+          <UpdateNotice />
         </div>
       </HashRouter>
     </MetaContext.Provider>

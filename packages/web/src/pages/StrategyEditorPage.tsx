@@ -24,6 +24,7 @@ import { api } from '../api';
 import { Help, StrategyHelp } from '../components/Help';
 import { toast } from '../components/Toast';
 import { localDb, syncQuietly, useOnSyncedChange } from '../local/sync';
+import { unsaved } from '../local/update';
 import { NumInput } from '../components/NumInput';
 import { OperandEditor, OperandScopeProvider } from '../components/OperandEditor';
 import { RuleBuilder } from '../components/RuleBuilder';
@@ -54,6 +55,12 @@ export function StrategyEditorPage() {
   const loaded = useRef<Strategy | undefined>(undefined);
   const current = useRef<Strategy | undefined>(undefined);
   current.current = s;
+  useEffect(() => {
+    unsaved.current = !!s && s !== loaded.current;
+    return () => {
+      unsaved.current = false;
+    };
+  }, [s]);
 
   useEffect(() => {
     const show = (x: Strategy) => {
@@ -61,7 +68,7 @@ export function StrategyEditorPage() {
       setS(x);
     };
     setNotice(undefined);
-    if (isNew) return setS(newStrategy());
+    if (isNew) return show(newStrategy());
     // 이 기기에 있으면 바로 열고 뒤에서 맞춤. 없을 때만 다른 기기 것을 기다림
     const mine = localDb.all()[id!];
     if (mine) {

@@ -4,6 +4,7 @@ import { api, connection } from '../api';
 import { Help } from '../components/Help';
 import { AccountCard } from '../components/AccountCard';
 import { useMeta } from '../hooks';
+import { APP_VERSION } from '../local/update';
 
 const standaloneBuild = import.meta.env.VITE_STANDALONE === '1';
 
@@ -172,6 +173,7 @@ export function SettingsPage() {
           <p className="muted small">API 키는 서버에만 보관되고 앱/브라우저로 전송되지 않습니다. Binance 에서 키를 만들 때 출금 권한은 끄고, IP 제한을 거는 것을 권장합니다.</p>
         </section>
       )}
+      <p className="muted small app-version">Auto Trader v{APP_VERSION}</p>
     </div>
   );
 }
