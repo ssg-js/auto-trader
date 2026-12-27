@@ -15,6 +15,7 @@ import {
   walkOperand,
   walkRuleOperands,
   type Operand,
+  type Sizing,
   type Strategy,
   type Timeframe,
   type Variable,
@@ -131,24 +132,24 @@ export function StrategyEditorPage() {
                   </span>
                   <select
                     value={s.entry.sizing.type}
-                    onChange={(e) =>
-                      set({
-                        entry: {
-                          ...s.entry,
-                          sizing: e.target.value === 'fixedQuote' ? { type: 'fixedQuote', value: 100 } : { type: 'percentOfEquity', value: 20 },
-                        },
-                      })
-                    }
+                    onChange={(e) => {
+                      const type = e.target.value as Sizing['type'];
+                      const prev = s.entry.sizing;
+                      // % 끼리 바꿀 땐 숫자를 그대로 두고, 금액 ↔ % 로 바꿀 땐 기본값으로
+                      const value = type === 'fixedQuote' ? 100 : prev.type === 'fixedQuote' ? 20 : prev.value;
+                      set({ entry: { ...s.entry, sizing: { type, value } } });
+                    }}
                   >
                     <option value="percentOfEquity">총 자산의 %</option>
+                    <option value="percentOfFree">남은 현금의 %</option>
                     <option value="fixedQuote">고정 금액 (USDT)</option>
                   </select>
                 </label>
                 <label>
-                  {s.entry.sizing.type === 'percentOfEquity' ? '비율 (%)' : '금액 (USDT)'}
+                  {s.entry.sizing.type === 'fixedQuote' ? '금액 (USDT)' : '비율 (%)'}
                   <NumInput
                     min={0}
-                    max={s.entry.sizing.type === 'percentOfEquity' ? 100 : undefined}
+                    max={s.entry.sizing.type === 'fixedQuote' ? undefined : 100}
                     value={s.entry.sizing.value}
                     onChange={(v) => set({ entry: { ...s.entry, sizing: { ...s.entry.sizing, value: v ?? 0 } } })}
                   />

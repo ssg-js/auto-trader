@@ -178,7 +178,8 @@ export interface SequenceState {
 export type SequenceStates = Record<string, SequenceState>;
 
 export type Sizing =
-  | { type: 'percentOfEquity'; value: number } // 가용 자산의 n%
+  | { type: 'percentOfEquity'; value: number } // 총 자산(현금 + 보유 평가액)의 n%
+  | { type: 'percentOfFree'; value: number } // 남은 현금의 n%
   | { type: 'fixedQuote'; value: number }; // 고정 금액 (USDT)
 
 export interface EntryConfig {

@@ -432,6 +432,31 @@ test('여러 종목: 동시 보유 한도, 우선순위, 자산 정합성', () =
   close(pnl, 200, 1e-6);
 });
 
+test('진입 금액: 총 자산의 % 는 같은 크기, 남은 현금의 % 는 점점 작게', () => {
+  const syms = ['AAAUSDT', 'BBBUSDT', 'CCCUSDT'];
+  const flat = Object.fromEntries(syms.map((x) => [x, mk([10, 10, 10, 10])]));
+  const spent = (type: 'percentOfEquity' | 'percentOfFree', value = 20) => {
+    const s = newStrategy({
+      universe: { mode: 'list', symbols: syms },
+      maxPositions: 3,
+      entry: { rule: newGroup('AND', [newCondition(price('close'), '>', val(0))]), sizing: { type, value } },
+      exit: { rule: newGroup('OR', []), stopLossPct: 50 },
+    });
+    const r = runPortfolioBacktest(s, flat, { feeRate: 0, slippagePct: 0, initialCapital: 10_000 });
+    return syms.map((x) => Math.round(r.trades.filter((t) => t.symbol === x).reduce((a, t) => a + t.qty * t.entryPrice, 0)));
+  };
+  assert.deepEqual(spent('percentOfEquity'), [2000, 2000, 2000]);
+  assert.deepEqual(spent('percentOfFree'), [2000, 1600, 1280]);
+  assert.deepEqual(spent('percentOfEquity', 60), [6000, 4000, 0]); // 남은 현금보다 많이 쓰지 않음
+
+  const s = newStrategy({ entry: { rule: newGroup('AND', [newCondition()]), sizing: { type: 'percentOfFree', value: 20 } } });
+  assert.ok(explainStrategy(s).facts.some((p) => p.value === '남은 현금의 20%'));
+  const issue = (sizing: unknown) => validateStrategy({ ...s, entry: { ...s.entry, sizing: sizing as typeof s.entry.sizing } }).some((i) => i.path === 'entry.sizing');
+  assert.equal(issue({ type: 'percentOfFree', value: 20 }), false);
+  assert.equal(issue({ type: 'percentOfFree', value: 120 }), true);
+  assert.equal(issue({ type: 'oops', value: 20 }), true);
+});
+
 test('여러 종목: 시작 시각이 달라도 타임라인 병합', () => {
   const a = syntheticCandles(500, '1h', 1);
   const b = syntheticCandles(300, '1h', 2).map((c, i) => ({ ...c, openTime: a[200 + i].openTime, closeTime: a[200 + i].closeTime }));

@@ -104,9 +104,10 @@ export interface BacktestResult {
   metrics: Metrics;
 }
 
-/** 진입 금액 계산 (백테스트·모의·실전 공용). percentOfEquity 는 '총 자산' 기준, 가용 현금을 넘지 않음 */
+/** 진입 금액 계산 (백테스트·모의·실전 공용). percentOfEquity 는 총 자산, percentOfFree 는 남은 현금 기준. 어느 방식이든 남은 현금을 넘지 않음 */
 export function quoteToSpend(sizing: Sizing, freeQuote: number, equity: number): number {
-  const want = sizing.type === 'percentOfEquity' ? (equity * sizing.value) / 100 : sizing.value;
+  const want =
+    sizing.type === 'percentOfEquity' ? (equity * sizing.value) / 100 : sizing.type === 'percentOfFree' ? (freeQuote * sizing.value) / 100 : sizing.value;
   return Math.max(0, Math.min(want, freeQuote));
 }
 
