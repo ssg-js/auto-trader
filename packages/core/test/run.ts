@@ -36,6 +36,8 @@ import {
   val,
   validateStrategy,
   mergeSync,
+  computeMetrics,
+  summarizeBySymbol,
   sameStrategyContent,
   type Candle,
   type Strategy,
@@ -696,6 +698,29 @@ test('백테스트 나눠 계산: 결과가 같고, 계산 중 진행률·다른
     /멈춤/,
   );
   assert.equal(slices, 2);
+});
+
+test('봇 성적: 거래를 종목별로 합치고, 지표는 백테스트와 같은 식', () => {
+  const s = newStrategy({
+    universe: { mode: 'list', symbols: ['AAAUSDT', 'BBBUSDT'] },
+    entry: { rule: newGroup('AND', [newCondition(ind('RSI', { period: 14 }), 'crossesAbove', val(30))]), sizing: { type: 'percentOfEquity', value: 10 } },
+    exit: { rule: newGroup('OR', []), stopLossPct: 3, takeProfitPct: 3 },
+  });
+  const r = runPortfolioBacktest(s, { AAAUSDT: syntheticCandles(3000, '1h', 1), BBBUSDT: syntheticCandles(3000, '1h', 2) });
+  assert.ok(r.trades.length > 0);
+  const rows = summarizeBySymbol(r.trades);
+  for (const row of rows) {
+    const want = r.perSymbol.find((p) => p.symbol === row.symbol)!;
+    assert.deepEqual([row.trades, row.wins], [want.trades, want.wins]);
+    assert.ok(Math.abs(row.pnl - want.pnl) < 1e-6);
+  }
+  assert.equal(rows.reduce((a, x) => a + x.trades, 0), r.trades.length);
+
+  const m = computeMetrics(r.trades, r.equity, r.config.initialCapital, [], s.timeframe);
+  assert.deepEqual({ ...m, buyAndHoldPct: 0 }, { ...r.metrics, buyAndHoldPct: 0 });
+  // 막 시작한 봇: 거래도 자산 기록도 없음 → NaN 없이 0
+  assert.ok(Object.values(computeMetrics([], [], 10_000, [], '1h')).every(Number.isFinite));
+  assert.deepEqual(summarizeBySymbol([]), []);
 });
 
 for (const [name, fn] of tests) {

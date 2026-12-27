@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { describeUniverse, dirOf, hasScreen, isMultiSymbol, maxPositionsOf, positionValue, type Candle, type LevelLine, type TradeMarker } from '@auto-trader/core';
+import { computeMetrics, describeUniverse, dirOf, hasScreen, isMultiSymbol, maxPositionsOf, positionValue, summarizeBySymbol, type Candle, type LevelLine, type TradeMarker } from '@auto-trader/core';
 import { api } from '../api';
 import { EquityChart, overlayIndicators, paneIndicators, PriceChart } from '../components/Charts';
-import { TradesTable } from '../components/Results';
+import { BotMetrics, BotSymbolTable, TradesTable } from '../components/Results';
 import { RuleBuilder } from '../components/RuleBuilder';
 import { Help, StrategyHelp } from '../components/Help';
 import { OperandScopeProvider } from '../components/OperandEditor';
@@ -71,6 +71,14 @@ export function BotDetailPage() {
     if (!pos || !candles.length) return [];
     return [{ from: pos.entryTime, to: candles[candles.length - 1].openTime, stop: pos.stopPrice, take: pos.takePrice, entry: pos.entryPrice }];
   }, [pos, candles]);
+
+  // 백테스트와 같은 계산식. 실전 봇은 원금 기록이 없어 첫 자산을 기준으로 함
+  const metrics = useMemo(() => {
+    if (!data) return undefined;
+    const start = data.bot.paper?.initialCapital ?? data.equity[0]?.equity ?? 0;
+    return computeMetrics(data.trades, data.equity, start, [], data.bot.strategy.timeframe);
+  }, [data?.trades, data?.equity]);
+  const bySymbol = useMemo(() => summarizeBySymbol(data?.trades ?? []), [data?.trades]);
 
   if (error) return <div className="page alert error">{error}</div>;
   if (!bot || !data) return <div className="page">불러오는 중…</div>;
@@ -307,6 +315,24 @@ export function BotDetailPage() {
           </div>
         </section>
       </div>
+
+      {metrics && (
+        <>
+          <div className="section-label">
+            성적 <Help topic="botMetrics" />
+          </div>
+          <BotMetrics m={metrics} hasEquity={data.equity.length > 0} />
+        </>
+      )}
+
+      {multi && bySymbol.length > 0 && (
+        <section className="card">
+          <h3>
+            종목별 성적 <span className="muted small">거래한 {bySymbol.length}개 · 누르면 위 차트가 바뀝니다</span>
+          </h3>
+          <BotSymbolTable rows={bySymbol} selected={sym} onSelect={setPicked} />
+        </section>
+      )}
 
       {data.equity.length > 1 && (
         <section className="card">

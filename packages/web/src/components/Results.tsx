@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Metrics, SymbolSummary, Trade } from '@auto-trader/core';
+import type { Metrics, SymbolSummary, SymbolTrades, Trade } from '@auto-trader/core';
 import { EXIT_REASON_LABEL, fmt } from '../hooks';
 
 const tone = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
@@ -28,6 +28,42 @@ export function MetricsGrid({ m }: { m: Metrics }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/** 거래가 이보다 적으면 승률·손익비가 우연일 수 있다고 안내 */
+const ENOUGH_TRADES = 10;
+
+/** 봇 성적 — 백테스트와 같은 계산식(computeMetrics)에서 실제 운용에 맞는 것만 */
+export function BotMetrics({ m, hasEquity }: { m: Metrics; hasEquity: boolean }) {
+  const none = m.tradeCount === 0;
+  const items: [string, string, string?, string?][] = [
+    ['승률', none ? '—' : `${m.winRatePct.toFixed(1)}%`, '', `${m.tradeCount}회 거래`],
+    ['손익비 (PF)', none ? '—' : Number.isFinite(m.profitFactor) ? m.profitFactor.toFixed(2) : '∞', none ? '' : m.profitFactor >= 1 ? 'up' : 'down'],
+    ['최대 낙폭 (MDD)', hasEquity ? fmt.pct(-m.maxDrawdownPct) : '—', m.maxDrawdownPct > 20 ? 'down' : ''],
+    ['평균 거래', none ? '—' : fmt.pct(m.avgTradePct), none ? '' : tone(m.avgTradePct)],
+    ['평균 보유', none ? '—' : `${m.avgBarsHeld.toFixed(1)}봉`],
+    ['수수료 합계', none ? '—' : fmt.num(m.totalFees)],
+  ];
+  return (
+    <>
+      <div className="metrics">
+        {items.map(([label, value, cls, sub]) => (
+          <div className="metric" key={label}>
+            <div className="metric-label">{label}</div>
+            <div className={`metric-value ${cls ?? ''}`}>{value}</div>
+            {sub && <div className="metric-sub">{sub}</div>}
+          </div>
+        ))}
+      </div>
+      {m.tradeCount < ENOUGH_TRADES && (
+        <div className="alert info">
+          {none
+            ? '아직 끝난 거래가 없습니다. 첫 거래가 청산되면 성적이 나옵니다.'
+            : `거래가 ${m.tradeCount}번뿐이라 아직 우연일 수 있습니다. ${ENOUGH_TRADES}번 이상 쌓일 때까지는 참고만 하세요.`}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -160,6 +196,42 @@ export function SymbolTable({ rows, selected, onSelect }: { rows: SymbolSummary[
               <td className="r mono">{r.watches || '—'}</td>
               <td className="r mono">{r.missedBySlots || '—'}</td>
               <td className={`r mono ${tone(r.buyAndHoldPct)}`}>{fmt.pct(r.buyAndHoldPct, 1)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+type BotSymKey = 'symbol' | 'pnl' | 'trades' | 'winRate';
+const botSymValue = (r: SymbolTrades, k: BotSymKey): number | string => (k === 'winRate' ? r.wins / r.trades : r[k]);
+
+/** 봇의 종목별 성적 (거래한 종목만) */
+export function BotSymbolTable({ rows, selected, onSelect }: { rows: SymbolTrades[]; selected?: string; onSelect: (s: string) => void }) {
+  const { sort, toggle } = useSort<BotSymKey>('pnl', 'desc', (k) => (k === 'symbol' ? 'asc' : 'desc'));
+  const sorted = [...rows].sort((a, b) => compare(botSymValue(a, sort.key), botSymValue(b, sort.key), sort.dir) || b.trades - a.trades);
+  const th = (k: BotSymKey, label: string, right = true) => <SortTh k={k} label={label} sort={sort} toggle={toggle} right={right} />;
+  return (
+    <div className="table-wrap sym-scroll">
+      <table className="table sym-table">
+        <thead>
+          <tr>
+            {th('symbol', '종목', false)}
+            {th('pnl', '손익')}
+            {th('trades', '거래')}
+            {th('winRate', '승률')}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((r) => (
+            <tr key={r.symbol} className={r.symbol === selected ? 'sel' : ''} onClick={() => onSelect(r.symbol)}>
+              <td>
+                <b>{r.symbol}</b>
+              </td>
+              <td className={`r mono ${tone(r.pnl)}`}>{fmt.num(r.pnl)}</td>
+              <td className="r mono">{r.trades}</td>
+              <td className="r mono">{((r.wins / r.trades) * 100).toFixed(0)}%</td>
             </tr>
           ))}
         </tbody>

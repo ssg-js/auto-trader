@@ -15,6 +15,10 @@ COPY packages/server/src packages/server/src
 COPY packages/server/tsconfig.json packages/server/
 COPY tsconfig.base.json ./
 
+# 미리 자바스크립트로 묶어 둠 — tsx 로 실행하면 보조 프로세스와 변환기가 메모리를 더 씀 (512MB 서버)
+RUN npx esbuild packages/server/src/index.ts --bundle --platform=node --target=node22 --format=esm \
+    --external:fastify --external:@fastify/* --outfile=packages/server/dist/index.js
+
 ENV NODE_ENV=production \
     PORT=8787 \
     DATA_DIR=/data
@@ -22,4 +26,4 @@ ENV NODE_ENV=production \
 VOLUME /data
 EXPOSE 8787
 WORKDIR /app/packages/server
-CMD ["npx", "tsx", "src/index.ts"]
+CMD ["node", "dist/index.js"]

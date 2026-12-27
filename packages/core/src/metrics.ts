@@ -61,3 +61,23 @@ export function computeMetrics(
     sharpe: sd > 0 ? (mean / sd) * Math.sqrt(barsPerYear) : 0,
   };
 }
+
+export interface SymbolTrades {
+  symbol: string;
+  trades: number;
+  wins: number;
+  pnl: number;
+}
+
+/** 거래 기록을 종목별로 합침 (봇 화면의 종목별 성적) */
+export function summarizeBySymbol(trades: Trade[]): SymbolTrades[] {
+  const by = new Map<string, SymbolTrades>();
+  for (const t of trades) {
+    const r = by.get(t.symbol) ?? { symbol: t.symbol, trades: 0, wins: 0, pnl: 0 };
+    r.trades++;
+    if (t.pnl > 0) r.wins++;
+    r.pnl += t.pnl;
+    by.set(t.symbol, r);
+  }
+  return [...by.values()];
+}
