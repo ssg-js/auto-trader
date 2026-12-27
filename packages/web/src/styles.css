@@ -1996,6 +1996,40 @@ label.inline input {
   }
 }
 
+/* ───── 새 버전 안내 ───── */
+.update-notice {
+  position: fixed;
+  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  z-index: 55; /* 잠깐 뜨는 알림보다 아래 */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 12px 14px;
+  border: 1px solid rgba(122, 162, 255, 0.5);
+  border-radius: 12px;
+  background: var(--panel-2);
+  font-size: 13.5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  animation: toast-in 0.22s ease-out;
+}
+.update-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+.app-version {
+  text-align: center;
+}
+@media (max-width: 760px) {
+  .update-notice {
+    left: 12px;
+    right: 12px;
+    bottom: calc(80px + env(safe-area-inset-bottom));
+  }
+}
+
 /* ───── 봇에 쓸 전략 고르기 ───── */
 .strategy-picker {
   display: flex;

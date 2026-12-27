@@ -15,6 +15,10 @@ Binance 자동매매 서비스. 블록형 전략 빌더 + 백테스트 → 모�
   - 커밋 작성자: `park jinseong <likemath1997@gmail.com>` (이 저장소의 git config 에 설정돼 있음)
   - 커밋 메시지는 한국어. 첫 줄 요약 + 빈 줄 + 변경 내용 목록.
   - `.env`(API 키), `node_modules`, `packages/server/data/` 는 절대 커밋하지 않는다 (`.gitignore` 에 있음).
+- **버전(SemVer, `MAJOR.MINOR.PATCH`)**: 루트 `package.json` 의 `version` 한 곳에서만 관리. 화면·엔진·서버를 바꾸는 PR 마다 같이 올린다 — `npm version <minor|patch> --no-git-tag-version`.
+  - PATCH: 버그 수정·문구·모양 / MINOR: 기능 추가 / MAJOR: 큰 단계. 1.x = 백테스트·모의투자, **2.0.0 = 봇 실제 매매 개방**(사용자가 정함). 문서만 바꾸면 올리지 않는다.
+  - 병합 후 `master` 에서 `git tag v<버전> && git push origin v<버전>`.
+  - 새 배포 안내: 빌드가 만드는 `/version.json` 과 열린 화면의 build 값이 다르면 "새 버전" 안내를 띄우고 사용자가 새로고침 (`vite.config.ts`, `web/src/local/update.ts`, `components/UpdateNotice.tsx`). 자동 새로고침은 하지 않는다.
 - 커밋 전 확인: `npm test`, `npm run typecheck` 통과. 화면을 바꿨으면 데스크톱·모바일 폭에서 직접 띄워 확인.
 
 ## 구조
