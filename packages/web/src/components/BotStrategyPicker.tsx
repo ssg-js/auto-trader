@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { describeUniverse, sameStrategyContent, type Strategy } from '@auto-trader/core';
 import { api } from '../api';
 import { useAsync } from '../hooks';
+import { useLocalStrategies } from '../local/useStrategies';
 import { Help, StrategyHelp } from './Help';
 import { toast } from './Toast';
 
@@ -15,7 +16,7 @@ const summary = (s: Strategy) => `${describeUniverse(s)} · ${s.timeframe} · ${
  */
 export function BotStrategyPicker({ value, onChange, wanted }: { value: string; onChange: (id: string) => void; wanted?: string }) {
   const { data: onServer, error, reload: reloadServer } = useAsync(api.serverStrategies);
-  const { data: onDevice, reload: reloadDevice } = useAsync(api.strategies);
+  const { data: onDevice, reload: reloadDevice } = useLocalStrategies();
   const [picked, setPicked] = useState<Set<string>>(() => new Set(wanted ? [wanted] : []));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
@@ -27,7 +28,7 @@ export function BotStrategyPicker({ value, onChange, wanted }: { value: string; 
   }, [onServer, value, wanted, onChange]);
 
   if (error) return <div className="alert error">서버의 전략을 불러오지 못했습니다: {error}</div>;
-  if (!onServer || !onDevice) return <p className="muted small">전략을 불러오는 중…</p>;
+  if (!onServer) return <p className="muted small">전략을 불러오는 중…</p>;
 
   const deviceOnly = onDevice.filter((d) => !onServer.some((s) => s.id === d.id));
   const toUpload = deviceOnly.filter((s) => picked.has(s.id));
@@ -116,7 +117,7 @@ export function BotStrategyPicker({ value, onChange, wanted }: { value: string; 
                   onClick={() =>
                     run(async () => {
                       await api.importStrategies([s]);
-                      await reloadDevice();
+                      reloadDevice();
                       toast('이 기기에 저장했습니다');
                     })
                   }

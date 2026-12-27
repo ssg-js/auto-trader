@@ -7,7 +7,8 @@ import { Help, StrategyHelp } from '../components/Help';
 import { LoadingOverlay, type OverlayStage } from '../components/LoadingOverlay';
 import { NumInput } from '../components/NumInput';
 import { MetricsGrid, SymbolTable, TradesTable } from '../components/Results';
-import { fmt, useAsync } from '../hooks';
+import { fmt } from '../hooks';
+import { useLocalStrategies } from '../local/useStrategies';
 
 const DAY = 86_400_000;
 /** 이보다 오래 걸리면 로딩 창을 띄움 (금방 끝나는 실행에서 창이 깜빡이지 않게) */
@@ -26,9 +27,9 @@ const PRESETS = [
 
 export function BacktestPage() {
   const [params, setParams] = useSearchParams();
-  const { data: strategies } = useAsync(api.strategies);
-  const strategyId = params.get('strategy') ?? strategies?.[0]?.id ?? '';
-  const strategy = strategies?.find((s) => s.id === strategyId);
+  const { data: strategies } = useLocalStrategies();
+  const strategyId = params.get('strategy') ?? strategies[0]?.id ?? '';
+  const strategy = strategies.find((s) => s.id === strategyId);
 
   const [to, setTo] = useState(() => fmt.date(Date.now()));
   const [from, setFrom] = useState(() => fmt.date(Date.now() - 90 * DAY));
@@ -153,14 +154,14 @@ export function BacktestPage() {
               전략 <StrategyHelp strategy={strategy} label="선택한 전략 설명" />
             </span>
             <select value={strategyId} onChange={(e) => setParams({ strategy: e.target.value })}>
-              {strategies?.map((s) => (
+              {strategies.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
                 </option>
               ))}
             </select>
             {(() => {
-              const cur = strategies?.find((x) => x.id === strategyId);
+              const cur = strategies.find((x) => x.id === strategyId);
               return cur ? <span className="muted small">{describeUniverse(cur)} · {cur.timeframe} · {cur.side === 'long' ? '롱' : '숏'}</span> : null;
             })()}
           </label>
@@ -218,7 +219,7 @@ export function BacktestPage() {
           </label>
         </div>
         <div className="row-end">
-          {strategies?.length === 0 && (
+          {strategies.length === 0 && (
             <span className="muted small">
               먼저 <Link to="/strategies">전략</Link>을 만들어 주세요
             </span>

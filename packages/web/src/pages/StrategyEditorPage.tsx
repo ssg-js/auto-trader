@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   explainStrategy,
@@ -23,6 +23,7 @@ import {
 import { api } from '../api';
 import { Help, StrategyHelp } from '../components/Help';
 import { toast } from '../components/Toast';
+import { localDb, syncQuietly, useOnSyncedChange } from '../local/sync';
 import { NumInput } from '../components/NumInput';
 import { OperandEditor, OperandScopeProvider } from '../components/OperandEditor';
 import { RuleBuilder } from '../components/RuleBuilder';
@@ -48,11 +49,40 @@ export function StrategyEditorPage() {
   const [err, setErr] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [showJson, setShowJson] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  /** 불러오거나 저장한 그대로의 전략 (화면의 s 와 같으면 아직 안 고친 것) */
+  const loaded = useRef<Strategy | undefined>(undefined);
+  const current = useRef<Strategy | undefined>(undefined);
+  current.current = s;
 
   useEffect(() => {
-    if (isNew) setS(newStrategy());
-    else api.strategy(id!).then(setS).catch((e) => setErr(e.message));
+    const show = (x: Strategy) => {
+      loaded.current = x;
+      setS(x);
+    };
+    setNotice(undefined);
+    if (isNew) return setS(newStrategy());
+    // 이 기기에 있으면 바로 열고 뒤에서 맞춤. 없을 때만 다른 기기 것을 기다림
+    const mine = localDb.all()[id!];
+    if (mine) {
+      show(mine);
+      syncQuietly();
+    } else api.strategy(id!).then(show).catch((e) => setErr(e.message));
   }, [id, isNew]);
+
+  // 열어 둔 사이 다른 기기에서 고친 내용이 들어오면: 아직 안 고쳤으면 새 내용으로, 고치는 중이면 알리기만
+  useOnSyncedChange(
+    useCallback(() => {
+      const base = loaded.current;
+      const latest = base && localDb.all()[base.id];
+      if (!latest || latest.updatedAt <= base.updatedAt) return;
+      if (current.current === base) {
+        loaded.current = latest;
+        setS(latest);
+        toast('다른 기기에서 고친 내용으로 바꿨습니다');
+      } else setNotice('다른 기기에서 이 전략을 고쳤습니다. 지금 저장하면 이 화면의 내용으로 바뀝니다. 새 내용을 보려면 저장하지 말고 전략 목록에서 다시 여세요.');
+    }, []),
+  );
 
   const issues = useMemo(() => (s ? validateStrategy(s) : []), [s]);
   const blocking = issues.filter((i) => !i.message.startsWith('[경고]'));
@@ -68,6 +98,8 @@ export function StrategyEditorPage() {
     setErr(undefined);
     try {
       const { strategy } = await api.saveStrategy(s, isNew);
+      loaded.current = strategy;
+      setNotice(undefined);
       setS(strategy);
       toast('저장되었습니다');
       if (then === 'backtest') nav(`/backtest?strategy=${strategy.id}`);
@@ -104,6 +136,7 @@ export function StrategyEditorPage() {
         </header>
 
         {err && <div className="alert error">{err}</div>}
+        {notice && <div className="alert warn">{notice}</div>}
         {issues.length > 0 && (
           <div className={`alert ${blocking.length ? 'error' : 'warn'}`}>
             {issues.map((i) => (
