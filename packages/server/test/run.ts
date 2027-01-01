@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newCondition, newGroup, newStrategy, val, type Strategy } from '@auto-trader/core';
 import { FakeBinance } from './fakeBinance';
+
+/** 내 컴퓨터에 띄운 시험 서버에 접속할 때만 씀 */
+const realFetch = globalThis.fetch;
 
 // 실제 키·네트워크를 쓰지 않는다 (fetch 를 가짜 거래소로 바꿈)
 Object.assign(process.env, { LIVE_TRADING_ENABLED: 'true', BINANCE_TESTNET: 'true', BINANCE_API_KEY: 'test', BINANCE_API_SECRET: 'test', MAX_ORDER_QUOTE: '100' });
@@ -407,6 +412,102 @@ test('분할 익절: 나누면 최소 금액이 안 되면 사지 않고, 산 �
   const [trade] = p.trades();
   assert.ok(trade.partial);
   assert.ok(Math.abs(p.bot().paper!.cash - start - trade.pnl) < 1e-6);
+});
+
+// ───────── 보기 전용 출입증 (실제 서버를 띄워 HTTP 로 확인) ─────────
+
+test('보기 전용 출입증: 조회만 되고 조작·연결 변경은 모두 거절', async () => {
+  const ed = () => generateKeyPairSync('ed25519').privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url');
+  process.env.BOT_VIEW_PRIVATE_KEY = ed();
+  const { signTicket, ticketPublicKey } = await import('../../../api/_ticket');
+  const dir = mkdtempSync(join(tmpdir(), 'at-view-'));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const U = `http://127.0.0.1:${port}`;
+  const TOKEN = 'test-token-0123456789';
+  const SERVER = 'https://bot.example';
+  const boot = async () => {
+    const p = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+      env: { ...process.env, NODE_ENV: 'production', LIVE_TRADING_ENABLED: 'false', BINANCE_API_KEY: '', BINANCE_API_SECRET: '', APP_TOKEN: TOKEN, PORT: String(port), DATA_DIR: dir },
+      stdio: 'ignore',
+    });
+    for (let i = 0; i < 150; i++) {
+      if (await realFetch(`${U}/api/health`).then((r) => r.ok, () => false)) return p;
+      await sleep(100);
+    }
+    p.kill();
+    throw new Error('서버가 켜지지 않음');
+  };
+  const call = (method: string, path: string, token?: string, body?: unknown) =>
+    realFetch(U + path, {
+      method,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    }).then((r) => r.status);
+
+  let server = await boot();
+  const stop = (p: typeof server) => new Promise<void>((ok) => (p.once('exit', () => ok()), p.kill('SIGTERM')));
+  try {
+    const good = signTicket('me', SERVER);
+    assert.equal(await call('GET', '/api/bots', good), 401, '연결하기 전에는 못 봄');
+    const link = { account: 'me', publicKey: ticketPublicKey(), server: SERVER };
+    assert.equal(await call('PUT', '/api/viewer', undefined, link), 401);
+    assert.equal(await call('PUT', '/api/viewer', TOKEN, { ...link, publicKey: 'x' }), 400);
+    assert.equal(await call('PUT', '/api/viewer', TOKEN, link), 200);
+
+    const look = ['/api/bots', '/api/strategies', '/api/meta'];
+    for (const p of look) assert.equal(await call('GET', p, good), 200, p);
+    assert.equal(await call('GET', `/api/bots?token=${good}`), 200);
+    assert.equal(await call('GET', '/api/bots/none', good), 404, '조회는 통과하고 없는 봇');
+
+    // 조작은 전부 403
+    const change: [string, string][] = [
+      ['POST', '/api/bots'], ['POST', '/api/bots/x/start'], ['POST', '/api/bots/x/stop'], ['POST', '/api/bots/x/close-position'],
+      ['POST', '/api/bots/stop-all'], ['DELETE', '/api/bots/x'], ['POST', '/api/strategies'], ['PUT', '/api/strategies/x'], ['DELETE', '/api/strategies/x'],
+      ['POST', '/api/universe'], ['GET', '/api/viewer'], ['PUT', '/api/viewer'], ['DELETE', '/api/viewer'], ['GET', '/api/none'],
+    ];
+    for (const [m, p] of change) assert.equal(await call(m, p, good), 403, `${m} ${p}`);
+    assert.equal(await call('POST', `/api/bots/stop-all?token=${good}`), 403);
+
+    // 잘못된 출입증은 401
+    const [, body, sig] = good.split('.');
+    const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), exp: 9e9 })).toString('base64url');
+    const bad = {
+      만료: signTicket('me', SERVER, Date.now() - 6 * 60_000),
+      '너무 긴 유효 시간': signTicket('me', SERVER, Date.now() + 3600_000),
+      '다른 계정': signTicket('you', SERVER),
+      '다른 서버용': signTicket('me', 'https://other.example'),
+      '내용을 바꿈': `view.${forged}.${sig}`,
+      '서명 없음': `view.${body}.`,
+      엉터리: 'view.a.b',
+    };
+    for (const [name, t] of Object.entries(bad)) assert.equal(await call('GET', '/api/bots', t), 401, name);
+    const key = process.env.BOT_VIEW_PRIVATE_KEY;
+    process.env.BOT_VIEW_PRIVATE_KEY = ed();
+    assert.equal(await call('GET', '/api/bots', signTicket('me', SERVER)), 401, '다른 키로 서명');
+    process.env.BOT_VIEW_PRIVATE_KEY = key;
+
+    // 실시간 연결: 출입증이 끝나면 서버가 끊음
+    const ws = (t: string) =>
+      new Promise<string>((ok) => {
+        const s = new WebSocket(`${U.replace('http', 'ws')}/ws?token=${t}`);
+        const timer = setTimeout(() => (ok('열려 있음'), s.close()), 2500);
+        s.onerror = () => (clearTimeout(timer), ok('거절'));
+        s.onclose = () => (clearTimeout(timer), ok('끊김'));
+      });
+    const soon = signTicket('me', SERVER, Date.now() - 5 * 60_000 + 1500);
+    assert.deepEqual(await Promise.all([ws(good), ws(soon), ws('no')]), ['열려 있음', '끊김', '거절']);
+
+    // 재시작해도 연결 유지, 해제하면 바로 못 봄
+    await stop(server);
+    server = await boot();
+    assert.equal(await call('GET', '/api/bots', good), 200);
+    assert.equal(await call('DELETE', '/api/viewer', TOKEN), 200);
+    assert.equal(await call('GET', '/api/bots', good), 401);
+    assert.equal(await call('GET', '/api/bots', TOKEN), 200);
+  } finally {
+    await stop(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 let failed = 0;

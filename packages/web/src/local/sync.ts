@@ -100,6 +100,10 @@ if (account.id()) status = { state: 'ok', at: lastAt() };
 
 export const syncEnabled = () => loginAvailable && !!account.id();
 
+const accountListeners = new Set<() => void>();
+/** 로그인·로그아웃으로 이 기기의 계정이 바뀔 때 */
+export const onAccountChange = (fn: () => void) => void accountListeners.add(fn);
+
 /** 다른 계정으로 로그인했고 이 기기에 전략이 있어서 확인을 기다리는 계정 id */
 let pending = '';
 
@@ -110,11 +114,13 @@ function signIn(id: string) {
   localStorage.setItem(LS_OWNER, id);
   localStorage.removeItem(LS_OLD_CODE);
   setStatus({ state: 'ok', at: lastAt() });
+  accountListeners.forEach((fn) => fn());
 }
 function signedOut(message?: string) {
   pending = '';
   localStorage.removeItem(LS_ACCOUNT);
   setStatus({ state: 'off', message });
+  accountListeners.forEach((fn) => fn());
 }
 
 let checking: Promise<void> | null = null;

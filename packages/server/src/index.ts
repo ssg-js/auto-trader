@@ -16,6 +16,7 @@ import { resolveUniverse } from './binance/universe';
 import { BotManager, LIVE_CONFIRM_PHRASE, type CreateBotInput, type StopMode } from './bots/manager';
 import { config } from './config';
 import { Store } from './store';
+import { canView, Viewer } from './viewer';
 
 // ───────── 기동 전 안전 점검 ─────────
 // 인터넷에 공개되는 운영 서버, 실전 매매가 켜진 서버는 접속 비밀번호(APP_TOKEN) 없이 켜지지 않음
@@ -32,6 +33,7 @@ if ((config.production || config.live.enabled) && config.appToken.length < MIN_T
 
 const store = new Store();
 const bots = new BotManager(store);
+const viewer = new Viewer(config.dataDir);
 const app = Fastify({
   logger: {
     level: 'info',
@@ -51,7 +53,13 @@ app.addHook('onRequest', async (req, reply) => {
   if (!config.appToken || req.url === '/api/health') return;
   const header = req.headers.authorization?.replace(/^Bearer /, '');
   const query = (req.query as Record<string, string> | undefined)?.token;
-  if (!sameToken(header) && !sameToken(query)) return reply.code(401).send({ error: '접속 비밀번호(APP_TOKEN)가 맞지 않습니다' });
+  if (sameToken(header) || sameToken(query)) return;
+  // 로그인으로 받은 보기 전용 출입증: 조회만
+  if (viewer.check(header ?? query)) {
+    if (canView(req.method, req.routeOptions.url)) return;
+    return reply.code(403).send({ error: '보기 전용입니다. 봇을 조작하려면 설정에서 APP_TOKEN 을 입력하세요' });
+  }
+  return reply.code(401).send({ error: '접속 비밀번호(APP_TOKEN)가 맞지 않습니다' });
 });
 
 /** 글자를 하나씩 비교하면 걸린 시간으로 비밀번호를 추측할 수 있어 → 항상 같은 시간에 비교 */
@@ -82,6 +90,17 @@ app.get('/api/meta', async () => ({
     confirmPhrase: LIVE_CONFIRM_PHRASE,
   },
 }));
+
+// ───────── 보기 전용 연결 (내 계정으로 로그인한 기기에서 봇 보기) — APP_TOKEN 으로만 바꿀 수 있음 ─────────
+app.get('/api/viewer', async () => ({ account: viewer.link?.account ?? null, server: viewer.link?.server ?? null }));
+app.put('/api/viewer', async (req) => {
+  viewer.set(req.body as Parameters<Viewer['set']>[0]);
+  return { ok: true };
+});
+app.delete('/api/viewer', async () => {
+  viewer.clear();
+  return { ok: true };
+});
 
 // ───────── 시세 ─────────
 app.get('/api/candles', async (req) => {
@@ -150,10 +169,16 @@ app.delete('/api/bots/:id', async (req) => {
 
 // ───────── 실시간 이벤트 (WebSocket) ─────────
 app.register(async (scope) => {
-  scope.get('/ws', { websocket: true }, (socket) => {
+  scope.get('/ws', { websocket: true }, (socket, req) => {
+    // 보기 전용 연결은 출입증이 끝나면 끊음 → 화면이 새 출입증으로 다시 연결 (연결을 해제했으면 더는 못 봄)
+    const until = viewer.check(req.headers.authorization?.replace(/^Bearer /, '') ?? (req.query as { token?: string }).token);
+    const expire = until ? setTimeout(() => socket.close(), Math.max(0, until - Date.now())) : undefined;
     const onEvent = (e: unknown) => socket.readyState === socket.OPEN && socket.send(JSON.stringify(e));
     bots.on('event', onEvent);
-    socket.on('close', () => bots.off('event', onEvent));
+    socket.on('close', () => {
+      clearTimeout(expire);
+      bots.off('event', onEvent);
+    });
   });
 });
 
