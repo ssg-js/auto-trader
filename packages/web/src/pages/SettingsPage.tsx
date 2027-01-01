@@ -3,13 +3,16 @@ import type { Strategy } from '@auto-trader/core';
 import { api, connection } from '../api';
 import { Help } from '../components/Help';
 import { AccountCard } from '../components/AccountCard';
+import { BotViewLink } from '../components/BotViewLink';
 import { useMeta } from '../hooks';
+import { useBotView } from '../local/botView';
 import { APP_VERSION } from '../local/update';
 
 const standaloneBuild = import.meta.env.VITE_STANDALONE === '1';
 
 export function SettingsPage() {
   const meta = useMeta();
+  useBotView(); // 로그인으로 봇 연결이 바뀌면 아래 문구도 바뀌게
   const [url, setUrl] = useState(connection.serverUrl);
   const [token, setToken] = useState(connection.token);
   const [status, setStatus] = useState<string>();
@@ -48,6 +51,8 @@ export function SettingsPage() {
   };
 
   const save = async () => {
+    // 주소 없이 저장하면 보기 전용 연결이 대신 성공해 비밀번호가 맞는 것처럼 보임
+    if (standaloneBuild && token.trim() && !url.trim()) return setStatus('서버 주소도 넣어 주세요');
     // 연결에 실패하면 원래 값으로 되돌림 (틀린 주소·비밀번호가 남아 화면이 서버 모드로 바뀌지 않게)
     const prev = { url: connection.serverUrl, token: connection.token };
     connection.serverUrl = url.trim().replace(/\/+$/, '');
@@ -70,21 +75,24 @@ export function SettingsPage() {
       </header>
 
       {standaloneBuild && <AccountCard />}
+      <BotViewLink />
 
       {standaloneBuild && (
         <section className="card">
           <h3>
-            동작 방식: {connection.browserMode ? '브라우저 모드' : '서버 연결됨'} <Help topic="browserMode" />
+            동작 방식: {connection.browserMode ? '브라우저 모드' : connection.viewOnly ? '봇 보기 전용' : '서버 연결됨'} <Help topic="browserMode" />
           </h3>
           <p className="muted small">
             {connection.browserMode
               ? '서버 없이 이 브라우저 안에서 전략 저장과 백테스트를 합니다. 모의투자 봇을 쓰려면 아래에 매매 서버 주소를 넣으세요.'
-              : `매매 서버(${connection.serverUrl})에 연결돼 있습니다. 전략과 백테스트는 그대로 이 기기에서 쓰고, 봇에 쓸 전략만 봇 화면에서 골라 서버에 올립니다.`}
+              : connection.viewOnly
+                ? '로그인한 계정에 연결된 봇을 보기만 합니다. 이 기기에서 봇을 만들거나 멈추려면 아래에 서버 주소와 APP_TOKEN 을 직접 넣으세요.'
+                : `매매 서버(${connection.serverUrl})에 연결돼 있습니다. 전략과 백테스트는 그대로 이 기기에서 쓰고, 봇에 쓸 전략만 봇 화면에서 골라 서버에 올립니다.`}
           </p>
-          {!connection.browserMode && (
+          {connection.serverUrl && (
             <div className="row-end">
               <button className="btn" onClick={disconnect}>
-                서버 연결 끊고 브라우저 모드로
+                이 기기에서 서버 연결 끊기
               </button>
             </div>
           )}

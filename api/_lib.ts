@@ -4,6 +4,7 @@
  * 저장소(Upstash Redis)에 두는 것
  *  - session:<sha256(세션 토큰)> → 계정 id   (토큰 원문은 브라우저 쿠키에만)
  *  - user:<계정 id>              → { strategies, deleted }
+ *  - botview:<계정 id>           → 봇 서버 주소 (봇 보기용. APP_TOKEN 은 두지 않음)
  * 계정 id = sha256(Google 사용자 고유 번호). 이메일·이름·Google 토큰은 받지도 저장하지도 않는다.
  */
 

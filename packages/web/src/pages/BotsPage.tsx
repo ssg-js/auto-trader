@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { describeUniverse, dirOf, isMultiSymbol, positionValue } from '@auto-trader/core';
 import { api, connection, type Bot, type BotMode } from '../api';
 import { BotStrategyPicker } from '../components/BotStrategyPicker';
+import { BotViewLink, ViewOnlyNotice } from '../components/BotViewLink';
 import { Help } from '../components/Help';
 import { NumInput } from '../components/NumInput';
 import { StopBotDialog } from '../components/StopBotDialog';
@@ -60,6 +61,9 @@ export function BotsPage() {
           <p className="muted small">
             서버를 준비했다면 <Link to="/settings">설정</Link>에서 서버 주소를 연결하면 이 화면에서 모의투자를 시작할 수 있습니다.
           </p>
+          <p className="muted small">
+            다른 기기에서 이미 봇을 돌리고 있나요? 그 기기의 설정에서 <b>다른 기기에서도 내 봇 보기</b>를 연결하고, 여기서도 같은 Google 계정으로 로그인하면 봇이 보입니다.
+          </p>
         </section>
       </div>
     );
@@ -75,7 +79,7 @@ export function BotsPage() {
           <h1>봇</h1>
           <p className="muted">실시간 시세로 전략을 실행합니다. 모의투자는 가상 자산, 실전은 내 Binance 계정.</p>
         </div>
-        {running.length > 0 && (
+        {running.length > 0 && !connection.viewOnly && (
           <button
             className="btn danger"
             onClick={async () => {
@@ -91,6 +95,10 @@ export function BotsPage() {
         )}
       </header>
 
+      <ViewOnlyNotice />
+      <BotViewLink invite />
+
+      {!connection.viewOnly && (
       <section className={`card create-bot ${mode}`}>
         <div className="section-label">
           실행 방식 <Help topic="modes" />
@@ -155,6 +163,7 @@ export function BotsPage() {
           </button>
         </div>
       </section>
+      )}
 
       <div className="bot-list">
         {bots?.map((b) => (

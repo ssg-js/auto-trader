@@ -31,8 +31,16 @@ export function useServerEvents(onEvent: (e: any) => void) {
     let timer: ReturnType<typeof setTimeout>;
     let closed = false;
     if (connection.browserMode) return; // 브라우저 모드엔 서버 이벤트가 없음
-    const connect = () => {
-      ws = new WebSocket(connection.wsUrl());
+    const connect = async () => {
+      let url: string;
+      try {
+        url = await connection.wsUrl();
+      } catch {
+        if (!closed) timer = setTimeout(connect, 5000);
+        return;
+      }
+      if (closed) return;
+      ws = new WebSocket(url);
       ws.onmessage = (m) => {
         try {
           ref.current(JSON.parse(m.data));

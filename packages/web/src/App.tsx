@@ -5,6 +5,7 @@ import { NavIcon } from './components/NavIcon';
 import { Toaster } from './components/Toast';
 import { UpdateNotice } from './components/UpdateNotice';
 import { MetaContext, useAsync } from './hooks';
+import { useBotView } from './local/botView';
 import { BacktestPage } from './pages/BacktestPage';
 import { BotDetailPage } from './pages/BotDetailPage';
 import { BotsPage } from './pages/BotsPage';
@@ -33,7 +34,9 @@ function ScrollReset() {
 }
 
 export function App() {
-  const { data: online, error } = useAsync(api.meta);
+  // 로그인으로 봇 서버를 알게 되면(또는 연결이 풀리면) 봇 화면만 새로 그림 — 편집 중인 전략은 그대로
+  const view = useBotView();
+  const { data: online, error } = useAsync(api.meta, [view]);
   const { data: offline } = useAsync(api.offlineMeta);
   const meta = online ?? (error ? offline : undefined);
   return (
@@ -66,7 +69,7 @@ export function App() {
             {error && (
               <div className="alert error">
                 매매 서버에 연결할 수 없습니다 ({error}). 전략과 백테스트는 그대로 쓸 수 있고 봇 화면만 안 됩니다.{' '}
-                <NavLink to="/settings">설정</NavLink>에서 주소를 확인하세요.
+                <NavLink to="/settings">설정</NavLink>에서 연결을 확인하세요.
               </div>
             )}
             <Routes>
@@ -75,8 +78,8 @@ export function App() {
               <Route path="/strategies/ai" element={<AiStrategyPage />} />
               <Route path="/strategies/:id" element={<StrategyEditorPage />} />
               <Route path="/backtest" element={<BacktestPage />} />
-              <Route path="/bots" element={<BotsPage />} />
-              <Route path="/bots/:id" element={<BotDetailPage />} />
+              <Route path="/bots" element={<BotsPage key={view} />} />
+              <Route path="/bots/:id" element={<BotDetailPage key={view} />} />
               <Route path="/settings" element={<SettingsPage />} />
             </Routes>
           </main>

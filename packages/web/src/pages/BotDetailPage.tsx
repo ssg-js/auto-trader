@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { computeMetrics, describeUniverse, dirOf, hasScreen, isMultiSymbol, maxPositionsOf, positionValue, summarizeBySymbol, type Candle, type LevelLine, type TradeMarker } from '@auto-trader/core';
-import { api } from '../api';
+import { api, connection } from '../api';
+import { ViewOnlyNotice } from '../components/BotViewLink';
 import { EquityChart, overlayIndicators, paneIndicators, PriceChart } from '../components/Charts';
 import { BotMetrics, BotSymbolTable, TradesTable } from '../components/Results';
 import { StopBotDialog } from '../components/StopBotDialog';
@@ -115,6 +116,7 @@ export function BotDetailPage() {
   return (
     <div className={`page bot-detail ${bot.mode}`}>
       {bot.mode === 'live' && <div className="live-banner">LIVE — 실제 주문이 실행되는 봇입니다</div>}
+      <ViewOnlyNotice />
       <header className="page-head">
         <div>
           <h1>
@@ -135,6 +137,7 @@ export function BotDetailPage() {
             </div>
           )}
         </div>
+        {!connection.viewOnly && (
         <div className="head-actions">
           {bot.status === 'running' ? (
             <>
@@ -174,6 +177,7 @@ export function BotDetailPage() {
             삭제
           </button>
         </div>
+        )}
       </header>
 
       <div className="metrics">
@@ -241,7 +245,7 @@ export function BotDetailPage() {
                           )}
                         </td>
                         <td className="r">
-                          {bot.status === 'running' && (
+                          {bot.status === 'running' && !connection.viewOnly && (
                             <button
                               className="btn sm ghost danger"
                               disabled={busy}
